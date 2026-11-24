@@ -3,15 +3,15 @@ module github.com/go-directory/dib
 go 1.27.2
 
 require (
-	github.com/go-directory/common v0.0.0-20261030234857-b34d61401f03
-	github.com/go-directory/config v0.0.0-20261106102139-2c6e852d3e14
-	github.com/go-directory/syntax v0.0.0-20261031034539-31395ba103f3
+	github.com/go-directory/common v0.0.0-20261123085328-8b6ea51b806d
+	github.com/go-directory/config v0.0.0-20261124062223-0175e6848352
+	github.com/go-directory/syntax v0.0.0-20261124053216-f95a29800676
 	github.com/gofrs/flock v0.13.0
 	golang.org/x/sys v0.49.0
 )
 
 require (
-	github.com/go-directory/encoding v0.0.0-20261031020309-6a83b7f53a3f // indirect
-	github.com/go-directory/protocol v0.0.0-20261031081546-d4d7d6e84cf0 // indirect
-	github.com/go-directory/util v0.0.0-20261031090848-7626dd173ad2 // indirect
+	github.com/go-directory/encoding v0.0.0-20261124050941-e3f7802f3355 // indirect
+	github.com/go-directory/protocol v0.0.0-20261124055427-09241f59401c // indirect
+	github.com/go-directory/util v0.0.0-20261124061848-d4e5749af421 // indirect
 )
