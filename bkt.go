@@ -7,11 +7,49 @@ import (
 )
 
 /*
+StoredProcedure implements a closure type meant to return a
+dynamic value -- using standard bolt interactive procedures --
+that is NOT derived from the underlying database in reality.
+
+A major use case for instances of this type is to implement
+the "cn=monitor" DIT, which is simply a directory tree that
+houses metrics pertaining to the state and health of the
+underlying directory service.
+
+But monitoring data is special. It is prone to not only wild
+fluctuations, but in certain cases the data may not even exist
+as a literal value. Instead, some values are purely formulaic.
+As such, it would be a poor design choice to store (and likely
+compute) this data using conventional means (even when using
+an ephemeral DIT).
+
+Instead, use of a stored procedure allows for a "source" --
+such as a "counter" type via pointer reference -- to be 
+"wrapped" as a procedural call. It is only executed when it
+is called -- directly or indirectly -- following receipt of a
+directory operation such as a "SearchRequest" or "CompareRequest".
+
+The end result is access to data that is only stored in memory,
+but with no special steps required beyond routine "Bucket.Get"
+calls. Furthermore, as monitoring data is often meant to be
+"session specific", memory-based elements are automatically
+flushed at runtime termination, thus no manual purging of any
+database is required. At runtime start, the "cn=monitor" DIT
+initialization process will insert all procedures at their
+appropriate junctions.
+
+See the "Bucket.PutDynamic" method for a means of adding a
+new stored procedure.
+
+At present, only ephemeral DITs allow use of stored procedures.
+*/
+type StoredProcedure func([]byte) []byte
+
+/*
 pBucket implements a persistent [Bucket].
 */
 type pBucket struct {
 	bk *bolt.Bucket
-	ll *BitValue
 }
 
 /*
@@ -19,7 +57,6 @@ eBucket implements an ephemeral [Bucket].
 */
 type eBucket struct {
 	store *eDB
-	ll    *BitValue
 	seq   uint64
 	sort  bool
 	root  *eBucket
@@ -36,7 +73,7 @@ type eBucket struct {
 Tx returns the tx of the Bucket.
 */
 func (r *eBucket) Tx() Tx {
-	var tx Tx = &eTx{ll: r.ll}
+	var tx Tx = &eTx{}
 	if !r.IsZero() {
 		tx = r.tx
 	}
@@ -48,7 +85,7 @@ func (r *eBucket) Tx() Tx {
 Tx returns the tx of the Bucket.
 */
 func (r *pBucket) Tx() Tx {
-	var tx *pTx = &pTx{ll: r.ll}
+	var tx *pTx = &pTx{}
 	if !r.IsZero() {
 		if r.bk != nil {
 			tx.tx = r.bk.Tx()
@@ -67,7 +104,7 @@ modify the Bucket; this will result in undefined behavior.
 */
 func (r *eBucket) ForEach(fn func(k, v []byte) error) error {
 	if r.IsZero() {
-		emitErr(r.ll, ErrNilTx)
+		emitErr(ErrNilTx)
 		return ErrNilTx
 	}
 
@@ -75,7 +112,7 @@ func (r *eBucket) ForEach(fn func(k, v []byte) error) error {
 	c := r.Cursor()
 	for k, v := c.First(); k != nil && err == nil; k, v = c.Next() {
 		err = fn(k, v)
-		emitErr(r.ll, err)
+		emitErr(err)
 	}
 	return err
 }
@@ -90,7 +127,7 @@ modify the Bucket; this will result in undefined behavior.
 func (r *pBucket) ForEach(fn func(k, v []byte) error) (err error) {
 	if r.bk != nil {
 		err = r.bk.ForEach(fn)
-		emitErr(r.ll, err)
+		emitErr(err)
 	}
 	return
 }
@@ -155,7 +192,7 @@ func (r *pBucket) IsZero() bool { return r == &pBucket{} }
 Cursor returns an instance of [Cursor].
 */
 func (r *eBucket) Cursor() Cursor {
-	var c *eCursor = &eCursor{ll: r.ll}
+	var c *eCursor = &eCursor{}
 	if r.IsZero() {
 		return c
 	}
@@ -172,7 +209,7 @@ func (r *eBucket) Cursor() Cursor {
 Cursor returns an instance of [Cursor].
 */
 func (r *pBucket) Cursor() Cursor {
-	var c *pCursor = &pCursor{ll: r.ll}
+	var c *pCursor = &pCursor{}
 	if r.bk != nil {
 		c.c = r.bk.Cursor()
 	}
@@ -195,6 +232,35 @@ A value of false, the default, disables natural sorting.
 func (r *eBucket) Sort(b bool) {
 	r.sort = b
 }
+
+/*
+PutDynamic assigns the provided dynamic caller to the receiver's
+dynamic registry in association with the provided key.
+
+The key should be in the standard <id><attr> format, minus any
+value.
+
+The dynFunc instance should be that which returns the needed
+value.
+
+"Values" of this form are accessed using the standard "Get" method.
+*/
+func (r *eBucket) PutDynamic(key []byte, dynFunc StoredProcedure) {
+        k := keyString(key)
+        if r.kv == nil {
+                r.kv = make(map[string]any)
+        }
+        if _, exists := r.kv[k]; !exists {
+                r.insertKey(k)
+        }
+        r.kv[k] = dynFunc
+}
+
+/*
+PutDynamic performs no useful task. Stored procedures are only supported
+on ephemeral backends.
+*/
+func (_ *pBucket) PutDynamic(_ []byte, _ StoredProcedure) {}
 
 /*
 Exists returns a Boolean value indicative of the provided
@@ -234,7 +300,13 @@ Get returns the []byte value associated with key.
 */
 func (r *eBucket) Get(key []byte) (val []byte) {
 	if value, ok := r.kv[keyString(key)]; ok {
-		val = value.([]byte)
+		switch tv := value.(type) {
+		case []byte:
+			val = tv
+		case StoredProcedure:
+			val = tv(key)
+			println(string(val))
+		}
 	}
 
 	return
@@ -246,7 +318,7 @@ within the receiver instance.
 */
 func (r *pBucket) Put(key, value []byte) error {
 	err := r.bk.Put(key, value)
-	emitErr(r.ll, err)
+	emitErr(err)
 	return err
 }
 
@@ -259,7 +331,7 @@ write performance is critical). Usage of this method should be tracked.
 */
 func (r *pBucket) PutBig(key []byte, values [][]byte) error {
 	err := r.Put(key, encodeByteSlices(values))
-	emitErr(r.ll, err)
+	emitErr(err)
 	return err
 }
 
@@ -299,8 +371,8 @@ This method is NOT intended for use with regards to "blob"-based multi
 valued key values.
 */
 func (r *pBucket) PutMirror(a, b []byte, o Bucket) error {
-	emitErr(r.ll, r.Put(a, b))
-	emitErr(r.ll, o.Put(b, a))
+	emitErr(r.Put(a, b))
+	emitErr(o.Put(b, a))
 	return nil
 }
 
@@ -313,7 +385,7 @@ This is useful for maintaining buckets that are purely ordered keys with
 no values (or where the values are actually part of the key).
 */
 func (r *pBucket) PutKey(a []byte) error {
-	emitErr(r.ll, r.Put(a, []byte{}))
+	emitErr(r.Put(a, []byte{}))
 	return nil
 }
 
@@ -330,7 +402,7 @@ To extract but NOT decode the value, simply use Bucket.Get instead.
 func (r *pBucket) GetBig(key []byte) (decoded [][]byte, err error) {
 	if get := r.Get(key); get != nil {
 		decoded, err = decodeByteSlices(get)
-		emitErr(r.ll, err)
+		emitErr(err)
 	}
 
 	return
@@ -362,7 +434,7 @@ write performance is critical). Usage of this method should be tracked.
 */
 func (r *eBucket) PutBig(key []byte, values [][]byte) error {
 	err := r.Put(key, encodeByteSlices(values))
-	emitErr(r.ll, err)
+	emitErr(err)
 	return err
 }
 
@@ -379,7 +451,7 @@ To extract but NOT decode the value, simply use Bucket.Get instead.
 func (r *eBucket) GetBig(key []byte) (decoded [][]byte, err error) {
 	if get := r.Get(key); get != nil {
 		decoded, err = decodeByteSlices(get)
-		emitErr(r.ll, err)
+		emitErr(err)
 	}
 
 	return
@@ -398,8 +470,8 @@ This method is NOT intended for use with regards to "blob"-based multi
 valued key values.
 */
 func (r *eBucket) PutMirror(a, b []byte, o Bucket) error {
-	emitErr(r.ll, r.Put(a, b))
-	emitErr(r.ll, o.Put(b, a))
+	emitErr(r.Put(a, b))
+	emitErr(o.Put(b, a))
 	return nil
 }
 
@@ -501,8 +573,8 @@ This method is NOT intended for use with regards to "blob"-based multi
 valued key values.
 */
 func (r *pBucket) DeleteMirror(a, b []byte, o Bucket) error {
-	emitErr(r.ll, r.Delete(a))
-	emitErr(r.ll, o.Delete(b))
+	emitErr(r.Delete(a))
+	emitErr(o.Delete(b))
 	return nil
 }
 
@@ -519,8 +591,8 @@ This method is NOT intended for use with regards to "blob"-based multi
 valued key values.
 */
 func (r *eBucket) DeleteMirror(a, b []byte, o Bucket) error {
-	emitErr(r.ll, r.Delete(a))
-	emitErr(r.ll, o.Delete(b))
+	emitErr(r.Delete(a))
+	emitErr(o.Delete(b))
 	return nil
 }
 
@@ -602,8 +674,8 @@ an attempt to create a new [Bucket] identified by name.
 */
 func (r *pBucket) CreateBucket(name []byte) (Bucket, error) {
 	b, err := r.bk.CreateBucket(name)
-	emitErr(r.ll, err)
-	return &pBucket{ll: r.ll, bk: b}, err
+	emitErr(err)
+	return &pBucket{bk: b}, err
 }
 
 /*
@@ -612,8 +684,8 @@ an attempt to create a new [Bucket] identified by name.
 */
 func (r *eBucket) CreateBucket(name []byte) (Bucket, error) {
 	if r.tx.IsZero() {
-		emitErr(r.ll, ErrNilTx)
-		return &eBucket{ll: r.ll}, ErrNilTx
+		emitErr(ErrNilTx)
+		return &eBucket{}, ErrNilTx
 	}
 	// Convert byte slice to string
 	strName := keyString(name)
@@ -621,14 +693,13 @@ func (r *eBucket) CreateBucket(name []byte) (Bucket, error) {
 	// Check if Bucket already exists
 	if _, ok := r.bk[strName]; ok {
 		err := errBucketName(ErrBucketExists, strName)
-		emitErr(r.ll, err)
+		emitErr(err)
 		return nil, err
 	}
 
 	// Create new Bucket
 	r.bk[strName] = &eBucket{
 		store: r.store,
-		ll:    r.ll,
 		root:  r,
 		tx:    r.tx,
 		bk:    make(map[string]*eBucket),
@@ -642,7 +713,7 @@ CreateBucketIfNotExists returns an instance of [Bucket] alongside an error
 following an attempt to retrieve OR create a [Bucket] identified by name.
 */
 func (r *eBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
-	b := &eBucket{ll: r.ll}
+	b := &eBucket{}
 
 	if r.tx.IsZero() {
 		return b, ErrNilTx
@@ -650,14 +721,13 @@ func (r *eBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 
 	// Convert byte slice to string
 	strName := keyString(name)
-	emitT(r.ll, "Creating or calling bucket %q", strName)
+	emitT("Creating or calling bucket %q", strName)
 
 	var ok bool
 	if b, ok = r.bk[strName]; !ok {
 		// Create new Bucket
 		r.bk[strName] = &eBucket{
 			store: r.store,
-			ll:    r.ll,
 			root:  r,
 			tx:    r.tx,
 			bk:    make(map[string]*eBucket),
@@ -675,16 +745,16 @@ following an attempt to retrieve OR create a [Bucket] identified by name.
 */
 func (r *pBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 	var (
-		b   *pBucket = &pBucket{ll: r.ll}
+		b   *pBucket = &pBucket{}
 		err error
 	)
 
-	emitT(r.ll, "Creating or calling bucket %q", keyString(name))
+	emitT("Creating or calling bucket %q", keyString(name))
 	if !r.Tx().IsZero() {
 		var _b *bolt.Bucket
 		_b, err = r.bk.CreateBucketIfNotExists(name)
-		emitErr(r.ll, err)
-		b = &pBucket{ll: r.ll, bk: _b}
+		emitErr(err)
+		b = &pBucket{bk: _b}
 	}
 
 	return b, err
@@ -695,10 +765,10 @@ Bucket returns an instance of [Bucket] found within the receiver instance,
 or a zero [Bucket] if not present.
 */
 func (r *pBucket) Bucket(name []byte) Bucket {
-	var b *pBucket = &pBucket{ll: r.ll}
+	var b *pBucket = &pBucket{}
 	if !r.Tx().IsZero() {
 		if r.bk != nil {
-			b = &pBucket{ll: r.ll, bk: r.bk.Bucket(name)}
+			b = &pBucket{bk: r.bk.Bucket(name)}
 		}
 	}
 	return b
@@ -709,7 +779,7 @@ Bucket returns an instance of [Bucket] found within the receiver instance,
 or a zero [Bucket] if not present.
 */
 func (r *eBucket) Bucket(name []byte) Bucket {
-	var b *eBucket = &eBucket{ll: r.ll}
+	var b *eBucket = &eBucket{}
 	if !r.IsZero() {
 		strName := keyString(name)
 		b, _ = r.bk[strName]

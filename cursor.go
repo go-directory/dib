@@ -10,7 +10,6 @@ instance.
 */
 type eCursor struct {
 	store   *eDB
-	ll      *BitValue
 	bk      *eBucket
 	keys    []string
 	current int
@@ -60,12 +59,19 @@ func (r *eCursor) First() ([]byte, []byte) {
 	}
 
 	r.current = 0
-	val, ok := r.bk.kv[r.keys[r.current]].([]byte)
-	if !ok {
-		// Handle the case where the value is not a []byte
-		return []byte(r.keys[r.current]), nil
+	var (
+		key = r.keys[r.current]
+		bkey = []byte(key)
+		val []byte
+	)
+	switch tv := r.bk.kv[key].(type) {
+	case []byte:
+		val = tv
+	case StoredProcedure:
+		val = tv(bkey)
 	}
-	return []byte(r.keys[r.current]), val
+
+	return bkey, val
 }
 
 /*
@@ -73,12 +79,19 @@ Last returns the last (final) key and value byte slices.
 */
 func (r *eCursor) Last() ([]byte, []byte) {
 	r.current = len(r.keys) - 1
-	val, ok := r.bk.kv[r.keys[r.current]].([]byte)
-	if !ok {
-		// Handle the case where the value is not a []byte
-		return []byte(r.keys[r.current]), nil
-	}
-	return []byte(r.keys[r.current]), val
+        var (   
+                key = r.keys[r.current]
+                bkey = []byte(key)
+                val []byte
+        )
+        switch tv := r.bk.kv[key].(type) {
+        case []byte:
+                val = tv
+        case StoredProcedure:
+                val = tv(bkey)
+        }
+
+        return bkey, val
 }
 
 func (r *eCursor) Delete() error {
@@ -94,15 +107,20 @@ Seek returns the specified key and value byte slices.
 */
 func (r *eCursor) Seek(key []byte) ([]byte, []byte) {
 	k := keyString(key)
-	for i, key := range r.keys {
-		if key >= k {
+	for i, _key := range r.keys {
+		if _key >= k {
 			r.current = i
-			val, ok := r.bk.kv[r.keys[r.current]].([]byte)
-			if !ok {
-				// Handle the case where the value is not a []byte
-				return []byte(r.keys[r.current]), nil
-			}
-			return []byte(key), val
+		        var (   
+		                val []byte
+		        )
+		        switch tv := r.bk.kv[k].(type) {
+		        case []byte:
+		                val = tv
+		        case StoredProcedure:
+		                val = tv(key)
+		        }
+		
+		        return key, val
 		}
 	}
 	return nil, nil
@@ -120,12 +138,19 @@ func (r *eCursor) Next() ([]byte, []byte) {
 	if r.current >= len(r.keys) {
 		return nil, nil
 	}
-	val, ok := r.bk.kv[r.keys[r.current]].([]byte)
-	if !ok {
-		// Handle the case where the value is not a []byte
-		return []byte(r.keys[r.current]), nil
-	}
-	return []byte(r.keys[r.current]), val
+        var (   
+                key = r.keys[r.current]
+                bkey = []byte(key)
+                val []byte
+        )
+        switch tv := r.bk.kv[key].(type) {
+        case []byte:
+                val = tv
+        case StoredProcedure:
+                val = tv(bkey)
+        }
+
+        return bkey, val
 }
 
 /*
@@ -137,12 +162,19 @@ func (r *eCursor) Prev() ([]byte, []byte) {
 		return nil, nil
 	}
 
-	val, ok := r.bk.kv[r.keys[r.current]].([]byte)
-	if !ok {
-		// Handle the case where the value is not a []byte
-		return []byte(r.keys[r.current]), nil
-	}
-	return []byte(r.keys[r.current]), val
+        var (   
+                key = r.keys[r.current]
+                bkey = []byte(key)
+                val []byte
+        )
+        switch tv := r.bk.kv[key].(type) {
+        case []byte:
+                val = tv
+        case StoredProcedure:
+                val = tv(bkey)
+        }
+
+        return bkey, val
 }
 
 /*
@@ -154,7 +186,7 @@ func (r *eCursor) Bucket() Bucket {
 		return r.bk
 	}
 
-	return &eBucket{ll: r.ll}
+	return &eBucket{}
 }
 
 /*
@@ -163,7 +195,6 @@ instance.
 */
 type pCursor struct {
 	c  *bolt.Cursor
-	ll *BitValue
 }
 
 /*
@@ -194,7 +225,7 @@ func (r *pCursor) Delete() error {
 	var err error
 	if !r.IsZero() {
 		err = r.c.Delete()
-		emitErr(r.ll, err)
+		emitErr(err)
 	}
 	return err
 }
@@ -242,9 +273,9 @@ instance.
 func (r *pCursor) Bucket() Bucket {
 	if !r.IsZero() {
 		if r.c != nil {
-			return &pBucket{ll: r.ll, bk: r.c.Bucket()}
+			return &pBucket{bk: r.c.Bucket()}
 		}
 	}
 
-	return &pBucket{ll: r.ll}
+	return &pBucket{}
 }

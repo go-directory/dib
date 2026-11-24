@@ -14,16 +14,14 @@ import (
 )
 
 func NewDatabase(typ int) (base Database, err error) {
-	bv := new8BitValue()
 	switch typ {
 	case 1:
 		base = &eDB{
 			bk:   make(map[string]*eBucket, 0),
 			lock: &sync.RWMutex{},
-			ll:   &bv,
 		}
 	case 2:
-		base = &pDB{ll: &bv}
+		base = &pDB{}
 	default:
 		err = ErrNilBackend
 	}
@@ -75,7 +73,6 @@ pDB defines a traditional *[bolt.DB] instance and qualifies the
 */
 type pDB struct {
 	db *bolt.DB
-	ll *BitValue
 }
 
 /*
@@ -96,7 +93,7 @@ by a call to fn.
 */
 func (r *pDB) Batch(fn func(Tx) error) error {
 	return r.db.Batch(func(btx *bolt.Tx) error {
-		return fn(&pTx{ll: r.ll, tx: btx})
+		return fn(&pTx{tx: btx})
 	})
 }
 
@@ -115,16 +112,11 @@ func (r *pDB) Path() string {
 }
 
 /*
-SetLoglevel assigns the input *[Loglevel] instance to the receiver.
-*/
-func (r *pDB) SetLoglevel(ll *BitValue) { r.ll = ll }
-
-/*
 View returns an error following an attempt to begin a new view [Tx].
 */
 func (r *pDB) View(fn func(tx Tx) error) error {
 	return r.db.View(func(btx *bolt.Tx) error {
-		return fn(&pTx{ll: r.ll, tx: btx})
+		return fn(&pTx{tx: btx})
 	})
 }
 
@@ -134,7 +126,7 @@ to begin a new transaction.
 */
 func (r *pDB) Begin(writeable bool) (Tx, error) {
 	t, err := r.db.Begin(writeable)
-	return &pTx{ll: r.ll, tx: t}, err
+	return &pTx{tx: t}, err
 }
 
 /*
@@ -173,7 +165,7 @@ Update calls *[bolt.DB.Update] and bears an identical signature.
 */
 func (r *pDB) Update(fn func(tx Tx) error) (err error) {
 	return r.db.Update(func(btx *bolt.Tx) error {
-		return fn(&pTx{ll: r.ll, tx: btx})
+		return fn(&pTx{tx: btx})
 	})
 }
 
@@ -185,7 +177,6 @@ content such as the cn=Monitor DIT. Instances of this type qualify the
 */
 type eDB struct {
 	bk   map[string]*eBucket
-	ll   *BitValue
 	lock *sync.RWMutex
 	txid int
 }
@@ -233,11 +224,6 @@ Path returns the path to the currently open Database.
 func (r *eDB) Path() string { return "" }
 
 /*
-SetLoglevel assigns the input *[Loglevel] instance to the receiver.
-*/
-func (r *eDB) SetLoglevel(ll *BitValue) { r.ll = ll }
-
-/*
 Open initializes a new ephemeral map instance within the receiver.  The
 receiver MUST be initialized beforehand via new(eDB).  When calling
 the package level [newE] function, it is not necessary to call this method.
@@ -251,13 +237,11 @@ The returned error instance shall always be nil and may be safely shadowed.
 In general, it is more convenient to call [newE] than to use this method.
 */
 func (r *eDB) Open(_ DBOptions) error {
-	ll := new8BitValue()
 	var err error
 	if !r.IsZero() {
 		if r.bk == nil {
 			r.lock = &sync.RWMutex{}
 			r.bk = make(map[string]*eBucket, 0)
-			r.ll = &ll
 		}
 	} else {
 		err = ErrNotInitialized
@@ -278,7 +262,6 @@ func (r *eDB) Update(fn func(tx Tx) error) error {
 	r.txid += 1
 
 	mtx := &eTx{
-		ll:       r.ll,
 		txid:     r.txid,
 		store:    r,
 		bk:       r.bk,
@@ -298,7 +281,6 @@ func (r *eDB) View(fn func(tx Tx) error) error {
 	r.txid += 1
 
 	mtx := &eTx{
-		ll:       r.ll,
 		txid:     r.txid,
 		store:    r,
 		bk:       r.bk,
@@ -313,7 +295,6 @@ to begin a new transaction.
 func (r *eDB) Begin(writable bool) (Tx, error) {
 	r.txid += 1
 	return &eTx{
-		ll:       r.ll,
 		txid:     r.txid,
 		store:    r,
 		bk:       r.bk,

@@ -31,6 +31,7 @@ reside in a single backend instance that is already home to other branches.
 type DirectoryInformationTree struct {
 	SubPol uint8                                // subordinates policy: 0:disabled 1:numSub 2:hasSub 3:both
 	Glue   map[string]*DirectoryInformationTree // glued subordinates
+	Single bool				    // DIT is a single entry
 	dib    *DirectoryInformationBase            // pointer reference to top-level context
 	db     Database                             // actual backend database
 	dir    string                               // data directory (persistent only)
@@ -81,7 +82,7 @@ existing [Database] shall be made, should one be present, else it will be create
 func (r *DirectoryInformationTree) CreateOrOpenGlueContext(suffix LDAPDN) *DirectoryInformationTree {
 	entry, ok := r.dib.Config.DIB.DIT(suffix)
 	if !ok {
-		emitE(r.dib.Loglevel, "CreateOrOpenGlueContext: parent of glue suffix'",
+		emitE("CreateOrOpenGlueContext: parent of glue suffix'",
 			string(suffix), "' not found within cn=dib,cn=config")
 		return nil
 	}
@@ -103,7 +104,7 @@ func (r *DirectoryInformationTree) CreateOrOpenGlueContext(suffix LDAPDN) *Direc
 			}
 
 			if err = glue.open(entry); err == nil {
-				r.dib.emitT("CreateOrOpenGlueContext: dit %q (%s): open %q",
+				emitT("CreateOrOpenGlueContext: dit %q (%s): open %q",
 					entry.Suffix, entry.Name, glue.dir)
 				if r.Glue == nil {
 					r.Glue = make(map[string]*DirectoryInformationTree)
@@ -114,7 +115,7 @@ func (r *DirectoryInformationTree) CreateOrOpenGlueContext(suffix LDAPDN) *Direc
 	}
 
 	if err != nil {
-		r.dib.emitE("CreateOrOpenGlueContext: failed to create or open %q (%s): %v",
+		emitE("CreateOrOpenGlueContext: failed to create or open %q (%s): %v",
 			entry.Suffix, entry.Name, err.Error())
 	}
 
@@ -231,7 +232,7 @@ func (r *DirectoryInformationTree) open(cfg dITConfig) (err error) {
 		NoSync: cfg.NoSync,
 	}
 
-	r.dib.emitT("DIT open (%s): file[%q] mode[%d] nosync[%t]",
+	emitT("DIT open (%s): file[%q] mode[%d] nosync[%t]",
 		cfg.Suffix, cfg.DataFile, cfg.Mode, cfg.NoSync)
 
 	if r.typ == Persistent {
@@ -256,7 +257,7 @@ func (r *DirectoryInformationTree) open(cfg dITConfig) (err error) {
 
 	err = r.db.Update(func(tx Tx) (err error) {
 		for i := 0; i < len(buckets) && err == nil; i++ {
-			r.dib.emitT("DIT open (%s): possibly creating bucket %q",
+			emitT("DIT open (%s): possibly creating bucket %q",
 				cfg.Suffix, buckets[i])
 			_, err = tx.CreateBucketIfNotExists(buckets[i])
 		}
@@ -269,7 +270,7 @@ func (r *DirectoryInformationTree) Close() {
 	if r.typ == Persistent {
 		if err := r.db.Close(); err == nil {
 			if err = r.lock.Unlock(); err != nil {
-				r.dib.emitE("DIT close (%s): %v", r.root.dn.Case, err.Error())
+				emitE("DIT close (%s): %v", r.root.dn.Case, err.Error())
 			}
 		}
 	}

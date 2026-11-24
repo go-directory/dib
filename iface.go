@@ -32,11 +32,6 @@ type Database interface {
 	Path() string
 	Update(func(Tx) error) error
 	View(func(Tx) error) error
-
-	// SetLoglevel assigns the instance of *BitValue to
-	// the receiver. This will be propagated to all subsequent
-	// instances of Bucket, Cursor and Tx.
-	SetLoglevel(*BitValue)
 }
 
 /*
@@ -109,6 +104,13 @@ type Bucket interface {
 	// either contain no values, or where the values are actually part of
 	// the key.
 	PutKey([]byte) error
+
+	// PutDynamic assigns the provided dynamic caller closure instance to
+	// the receiver instance in association with the provided key. This
+	// method is used to support external value callers in a transparent
+	// manner. Note that this is only intended for use in single-value
+	// cases.
+	PutDynamic([]byte, StoredProcedure)
 
 	// DeleteMirror returns an error following an attempt to delete the
 	// first input value from the receiver, and the second input value

@@ -41,24 +41,17 @@ type DirectoryInformationBase struct {
 New returns a freshly initialized instance of *[DirectoryInformationBase].
 */
 func New(cfg *config.Config) *DirectoryInformationBase {
-	ll := new8BitValue()
 	d := &DirectoryInformationBase{
 		BuiltIns: make(map[string]*DirectoryInformationTree),
 		Config:   cfg,
-		Loglevel: &ll,
 	}
-	d.Loglevel.SetNamesMap(map[int]string{
-		logError:   "ERROR",   // 1
-		logWarning: "WARNING", // 2
-		logTrace:   "TRACE",   // 4
-	})
 
 	if err := verifyRuntimeConfig(cfg); err != nil {
-		d.emitE(err.Error())
+		emitE(err.Error())
 		panic(err)
 	}
 
-	d.emitT("DIB init")
+	emitT("DIB init")
 	return d
 }
 
@@ -71,13 +64,13 @@ To extend the return value to include glued subordinate contexts, see the
 func (r *DirectoryInformationBase) CreateOrOpenDIT(suffix LDAPDN, builtin ...bool) (dit *DirectoryInformationTree) {
 	ssfx := string(blc(suffix))
 	if _, found := r.BuiltIns[ssfx]; found {
-		r.emitE("CreateOrOpenDIT: suffix already exists: %q", suffix)
+		emitE("CreateOrOpenDIT: suffix already exists: %q", suffix)
 		return
 	}
 
 	entry, ok := r.Config.DIB.DIT(suffix)
 	if !ok {
-		r.emitE("CreateOrOpenDIT: suffix '", ssfx, "' not found within cn=dib,cn=config")
+		emitE("CreateOrOpenDIT: suffix '", ssfx, "' not found within cn=dib,cn=config")
 		return
 	}
 
@@ -90,7 +83,6 @@ func (r *DirectoryInformationBase) CreateOrOpenDIT(suffix LDAPDN, builtin ...boo
 	var base Database
 	var err error
 	if base, err = NewDatabase(entry.Type); err == nil {
-		base.SetLoglevel(r.Loglevel)
 		var dn DistinguishedName
 		if dn, err = newDN(suffix, true); err == nil {
 			dn.Boundary = uint(bytes.Count(suffix, []byte(`,`))) // TODO: skip escaped commas
@@ -103,7 +95,7 @@ func (r *DirectoryInformationBase) CreateOrOpenDIT(suffix LDAPDN, builtin ...boo
 			}
 
 			if err = dit.open(entry); err == nil {
-				r.emitT("CreateOrOpenDIT: dit %q (%s): open %q",
+				emitT("CreateOrOpenDIT: dit %q (%s): open %q",
 					dit.root.dn.Normal, entry.Name, dit.dir)
 
 				if isBuiltin {
@@ -117,7 +109,7 @@ func (r *DirectoryInformationBase) CreateOrOpenDIT(suffix LDAPDN, builtin ...boo
 	}
 
 	if err != nil {
-		r.emitE("CreateOrOpenDIT: failed to create or open %q (%s): %v",
+		emitE("CreateOrOpenDIT: failed to create or open %q (%s): %v",
 			entry.Suffix, entry.Name, err.Error())
 	}
 
@@ -139,22 +131,23 @@ method.
 func (r *DirectoryInformationBase) DIT(suffix LDAPDN) (dit *DirectoryInformationTree) {
 	dn, err := newDN(suffix, true)
 	if err != nil {
-		r.emitE("DIT: invalid DN %q: %v", suffix, err.Error())
+		emitE("[DIB] DIT: invalid DN %q: %v", suffix, err.Error())
 		return
 	}
+	emitT("[DIB] DIT: scanning for %q", dn.Case)
 
 	lsfx := lc(suffix.String())
 	if bi, found := r.BuiltIns[lsfx]; found {
-		r.emitT("DIT: Matched built-in %q", lsfx)
+		emitT("DIT: Matched built-in %q", lsfx)
 		dit = bi
 		return
 	}
 
 	for k, v := range r.BuiltIns {
-		r.emitT("DIT: scanning built-in %q", k)
+		emitT("[DIB] DIT: scanning built-in %q", k)
 		if k != "" {
 			if bytes.HasSuffix(dn.Normal, v.root.dn.Normal) {
-				r.emitT("DIT: matched built-in %q to %q", k, v.root.dn.Normal)
+				emitT("[DIB] DIT: matched built-in %q to %q", k, v.root.dn.Normal)
 				dit = v
 				return
 			}
@@ -171,13 +164,13 @@ func (r *DirectoryInformationBase) DIT(suffix LDAPDN) (dit *DirectoryInformation
 
 		// try glued children first: deepest match wins.
 		for _, glue := range tree.Glue {
-			r.emitT("DIT: recursing glue %q", glue.root.dn.Normal)
+			emitT("[DIB] DIT: recursing glue %q", glue.root.dn.Normal)
 			if out = recurse(glue); out != nil {
 				return out
 			}
 		}
 
-		r.emitT("DIT: no glue context matched; fallback to %q",
+		emitT("[DIB] DIT: no glue context matched; fallback to %q",
 			tree.root.dn.Normal)
 
 		return tree
@@ -186,17 +179,13 @@ func (r *DirectoryInformationBase) DIT(suffix LDAPDN) (dit *DirectoryInformation
 	// Iterate through all DITs within the receiver DIB,
 	// call recurse on each one of them.
 	for i := 0; i < len(r.ord) && dit == nil; i++ {
-		r.emitT("DIT: recursing %q", r.DITs[r.ord[i]].root.dn.Normal)
+		emitT("[DIB] DIT: recursing %q", r.DITs[r.ord[i]].root.dn.Normal)
 		dit = recurse(r.DITs[r.ord[i]])
 	}
 
 	if dit == nil {
-		r.emitW("DIT: found no appropriate match for %q", dn.Normal)
+		emitW("[DIB] DIT: found no appropriate match for %q", dn.Normal)
 	}
 
 	return
 }
-
-func (r DirectoryInformationBase) emitW(m string, v ...any) { emitW(r.Loglevel, m, v...) }
-func (r DirectoryInformationBase) emitE(m string, v ...any) { emitE(r.Loglevel, m, v...) }
-func (r DirectoryInformationBase) emitT(m string, v ...any) { emitT(r.Loglevel, m, v...) }

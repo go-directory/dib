@@ -11,7 +11,6 @@ eTx implements an EPHEMERAL [Tx].
 */
 type eTx struct {
 	store     *eDB
-	ll        *BitValue
 	writable  bool
 	root      *eBucket
 	bk        map[string]*eBucket
@@ -26,7 +25,7 @@ func (r *eTx) DB() Database {
 		return r.store
 	}
 
-	return &eDB{ll: r.ll}
+	return &eDB{}
 }
 
 func (r *eTx) ID() int { return r.txid }
@@ -39,13 +38,13 @@ and the error is returned to the caller.
 */
 func (r *eTx) ForEach(fn func(name []byte, b Bucket) error) error {
 	if r.IsZero() {
-		emitErr(r.ll, ErrNilTx)
+		emitErr(ErrNilTx)
 		return ErrNilTx
 	}
 
 	return r.root.ForEach(func(k, v []byte) error {
 		err := fn(k, r.root.Bucket(k))
-		emitErr(r.ll, err)
+		emitErr(err)
 		return err
 	})
 }
@@ -94,7 +93,7 @@ func (r *eTx) Bucket(name []byte) (b Bucket) {
 	if b, ok = r.bk[strName]; ok {
 		b.(*eBucket).tx = r
 	} else {
-		b = &eBucket{ll: r.ll}
+		b = &eBucket{}
 	}
 	return
 }
@@ -109,14 +108,13 @@ func (r *eTx) CreateBucket(name []byte) (Bucket, error) {
 	// Check if Bucket already exists
 	if _, ok := r.bk[strName]; ok {
 		err := errBucketName(ErrBucketExists, strName)
-		emitErr(r.ll, err)
-		return &eBucket{ll: r.ll}, err
+		emitErr(err)
+		return &eBucket{}, err
 	}
 
 	// Create new Bucket
 	r.bk[strName] = &eBucket{
 		store: r.store,
-		ll:    r.ll,
 		tx:    r,
 		kv:    make(map[string]any),
 		bk:    make(map[string]*eBucket),
@@ -140,7 +138,6 @@ func (r *eTx) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 	// Create new Bucket
 	r.bk[strName] = &eBucket{
 		store: r.store,
-		ll:    r.ll,
 		tx:    r,
 		kv:    make(map[string]any),
 		bk:    make(map[string]*eBucket),
@@ -160,7 +157,7 @@ func (r *eTx) DeleteBucket(name []byte) error {
 	// Check if Bucket exists
 	if _, ok := r.bk[strName]; !ok {
 		err := errBucketName(ErrBucketNotFound, strName)
-		emitErr(r.ll, err)
+		emitErr(err)
 		return err
 	}
 
@@ -175,7 +172,7 @@ Commit always returns nil following an attempt to handle read/write lockers.
 */
 func (r *eTx) Commit() error {
 	if r.committed {
-		emitErr(r.ll, ErrNilTx)
+		emitErr(ErrNilTx)
 		return ErrNilTx
 	}
 	r.committed = true
@@ -196,15 +193,14 @@ of *[bolt.Tx].
 */
 type pTx struct {
 	tx *bolt.Tx
-	ll *BitValue
 }
 
 func (r *pTx) DB() Database {
 	if !r.IsZero() {
-		return &pDB{ll: r.ll, db: r.tx.DB()}
+		return &pDB{db: r.tx.DB()}
 	}
 
-	return &pDB{ll: r.ll}
+	return &pDB{}
 }
 
 func (r *pTx) ID() int { return r.tx.ID() }
@@ -217,13 +213,13 @@ and the error is returned to the caller.
 */
 func (r *pTx) ForEach(fn func(name []byte, b Bucket) error) error {
 	if r.IsZero() {
-		emitErr(r.ll, ErrNilTx)
+		emitErr(ErrNilTx)
 		return ErrNilTx
 	}
 
 	return r.tx.ForEach(func(name []byte, bk *bolt.Bucket) error {
-		err := fn(name, &pBucket{ll: r.ll, bk: bk})
-		emitErr(r.ll, err)
+		err := fn(name, &pBucket{bk: bk})
+		emitErr(err)
 		return err
 	})
 }
@@ -263,7 +259,7 @@ Bucket returns the underlying instance of [Bucket] within the receiver
 instance.
 */
 func (r *pTx) Bucket(name []byte) Bucket {
-	return &pBucket{ll: r.ll, bk: r.tx.Bucket(name)}
+	return &pBucket{bk: r.tx.Bucket(name)}
 }
 
 /*
@@ -272,8 +268,8 @@ an attempt to create a new [Bucket] identified by name.
 */
 func (r *pTx) CreateBucket(name []byte) (Bucket, error) {
 	b, err := r.tx.CreateBucket(name)
-	emitErr(r.ll, err)
-	return &pBucket{ll: r.ll, bk: b}, err
+	emitErr(err)
+	return &pBucket{bk: b}, err
 }
 
 /*
@@ -282,8 +278,8 @@ following an attempt to retrieve OR create a [Bucket] identified by name.
 */
 func (r *pTx) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 	b, err := r.tx.CreateBucketIfNotExists(name)
-	emitErr(r.ll, err)
-	return &pBucket{ll: r.ll, bk: b}, err
+	emitErr(err)
+	return &pBucket{bk: b}, err
 }
 
 /*
@@ -292,7 +288,7 @@ value from within the receiver instance.
 */
 func (r *pTx) DeleteBucket(name []byte) error {
 	err := r.tx.DeleteBucket(name)
-	emitErr(r.ll, err)
+	emitErr(err)
 	return err
 }
 
@@ -302,7 +298,7 @@ within the receiver instance.
 */
 func (r *pTx) Commit() error {
 	err := r.tx.Commit()
-	emitErr(r.ll, err)
+	emitErr(err)
 	return err
 }
 
@@ -312,6 +308,6 @@ held by the receiver instance.
 */
 func (r *pTx) Rollback() error {
 	err := r.tx.Rollback()
-	emitErr(r.ll, err)
+	emitErr(err)
 	return err
 }
