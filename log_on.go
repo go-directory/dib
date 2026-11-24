@@ -1,39 +1,95 @@
-//go:build dib_debug
+//go:build godir_debug_dib || godir_debug_all
 
 package dib
 
 import (
 	"log"
+	"sync"
 )
 
-type ConsoleLogger struct{}
+type consoleLogger struct{}
 
-var EventLogger Logger = ConsoleLogger{}
+func (_ consoleLogger) Printf(s string, args ...any) { log.Printf(s, args...) }
+func (_ consoleLogger) Fatalf(s string, args ...any) { log.Fatalf(s, args...) }
 
-func (_ ConsoleLogger) Printf(s string, args ...any) { log.Printf(s, args...) }
-func (_ ConsoleLogger) Fatalf(s string, args ...any) { log.Fatalf(s, args...) }
+var setEvtLogLocker = &sync.Mutex{}
 
-func emitW(l *BitValue, m string, v ...any) {
-	if l.Positive(logWarning) {
-		EventLogger.Printf("[WARN] "+m, v...)
+/*
+SetEventLogger activates the provided [Logger] instance.
+
+The variadic emitter input argument, when specified, allows the override
+of the event emission using a user-authored closure instance of the
+signature shown.
+*/
+func SetEventLogger(l Logger, emitter ...func(string, ...any)) {
+	setEvtLogLocker.Lock()
+	defer setEvtLogLocker.Unlock()
+
+	if l != nil {
+		eventLogger = l
+		emit = defaultEmitter
+		if len(emitter) > 0 && emitter[0] != nil {
+			emit = emitter[0]
+		}
 	}
 }
 
-func emitE(l *BitValue, m string, v ...any) {
-	if l.Positive(logError) {
-		EventLogger.Printf("[ERROR] "+m, v...)
+/*
+emitW emits warning events.
+*/
+func emitW(m string, v ...any) {
+	if LogLevel&logWarning != 0 {
+		emit(m, v...)
 	}
 }
 
-func emitT(l *BitValue, m string, v ...any) {
-	if l.Positive(logTrace) {
-		EventLogger.Printf("[TRACE] "+m, v...)
+/*
+emitE emits error events.
+*/
+func emitE(m string, v ...any) {
+	if LogLevel&logError != 0 {
+		emit(m, v...)
 	}
 }
 
-// for pre-crafted errors
-func emitErr(l *BitValue, err error) {
-	if l.Positive(logError) && err != nil {
-		EventLogger.Printf("[ERROR] " + err.Error())
+/*
+emitT emits trace events. USE WITH CAUTION.
+*/
+func emitT(m string, v ...any) {
+	if LogLevel&logTrace != 0 {
+		emit(m, v...)
 	}
+}
+
+/*
+emitI emits informational events.
+*/
+func emitI(m string, v ...any) {
+	if LogLevel&logInfo != 0 {
+		emit(m, v...)
+	}
+}
+
+func emitErr(err error) {
+	if err != nil {
+		emitE(err.Error())
+	}
+}
+
+/*
+emit is the core function that actually emits events
+to the configured [Logger]. This variable is set via
+the [SetEventLogger] function.
+*/
+var emit func(string, ...any)
+
+// default emitter
+func defaultEmitter(m string, v ...any) {
+	ts := string(genTimeNow(true))
+	eventLogger.Printf(ts+" "+m, v...)
+}
+
+func init() {
+	log.SetFlags(0)
+	SetEventLogger(consoleLogger{})
 }
