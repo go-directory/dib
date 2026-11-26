@@ -114,25 +114,22 @@ Now, when a standard query comes along for the ID/attr pair in question, the ***
 
 Logging is disabled by default. To enable logging:
 
-  - `go run` or `go build` with `-tags dib_debug`, and ...
-  - Enact the desired loglevel(s) via `DirectoryInformationBase.Loglevel.Shift(level)`
-
-<sub>NOTE: Loglevel is an instance of [`*common.BitValue`](https://github.com/go-directory/common)</sub>
+  - `go run` or `go build` with `-tags godir_debug_dib`, and ...
+  - set `dib.LogLevel` to the appropriate additive value
 
 Loglevels available:
 
-  - `0` (none, default)
-  - `1` (errors)
-  - `2` (warnings)
-  - `4` (trace)
+  - `0`  (none, default)
+  - `1`  (errors)
+  - `2`  (warnings)
+  - `4`  (trace)
+  - `8`  (info)
+  - `16` (more info)
+
+For example, to enable errors, warnings, info and more info, set the `dib.LogLevel` variable to **27**.
 
 Where DIB is used in busy production environments, logging should be disabled unless actually needed. If it absolutely must be enabled, try to limit your loglevels to errors only (1).
 
-Callers/importers may use the logger for their own purposes. When built or run with `-tags dib_debug`, see the `EventLogger` global.
+Callers/importers may use the logger for their own purposes. When built or run with `-tags godir_debug_dib`, see the `SetEventLogger` function.
 
-Example:
-
-```go
-  // In your package:
-  dib.EventLogger.Printf("my message %q", someVar)
-```
+Please note that the Go Directory Project maintainer(s) are still in the process of actually adding new emissions to each package, so keep in mind that debug output may not always be terribly helpful at this phase.
