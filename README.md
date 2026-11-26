@@ -22,11 +22,6 @@ When operating in Persistent mode, the underlying database is an instance of bol
 
 When operating in Ephemeral mode, a map-based "mimicry" of a bolt.DB is used and is entirely contained in memory. While data is written to an Ephemeral database instance in the same manner as its Persistent counterpart, all content within an Ephemeral database instance is LOST when the process exits UNLESS it was otherwise preserved in some manner.
 
-This package offers two distinct database "types":
-
- - Persistent (traditional bolt database)
- - Ephemeral (map-based mimicry of bolt database)
-
 [boltdb/bolt](https://github.com/boltdb/bolt)-types are purely interface oriented:
 
  - `Database`
@@ -60,6 +55,60 @@ These are intended for session-specific data, i.e.:
     - Special object caching (i.e.: values -- which may or may not require initial processing -- that are accessed by the caller in high volume)
 
 As these reside solely in memory, they are NOT appropriate for large data sets unless sufficient system memory is available. Use wisely.
+
+## Stored Procedures
+
+In cases where data is not stored in literal fashion, but instead is formulaic or procedural in nature, one can employ what is known as a "Stored Procedure". This allows the "wrapping" of a function -- whether dirt simple or supremely complex -- to be input as a kind of "faux database entry".  In turn, this keeps the read-focused API unchanged from the importer's perspective, while allowing so-called "dynamic functionality" to be input in place of a conventional value.
+
+Consider the case of monitoring. A busy DSA that is monitored is going to require a LOT of incremental updates for counters, gauges and other metric types. If this data were stored in a database in a conventional manner, it would result in severe, measurable performance penalties due to constant, unending updates. 
+
+Instead, consider the use of a basic "Counter" type that is pointer referenced:
+
+```go
+	// thread-safe counter
+	type Counter struct {
+		lock *sync.Mutex
+		ct   uint64
+	}
+
+	// some methods
+	func (r *Counter) Count() uint64 { ... returns r.ct value ... }
+        func (r *Counter) Increment(n ...uint64) { ... lock r, incr. r.ct, unlock r ... }
+
+	var myCounter = new(Counter) // *Counter
+```
+
+At the start of runtime, a counter not unlike that shown above is periodically incremented by the DSA with respect to whatever context is assigned to the counter, (e.g.: requests received, total number of login errors, etc.). This is not controlled by any individual, rather it is an autonomous process.
+
+Consider how we add normal data to the database:
+
+```go
+	key := dib.EncodeKey(<BigEndianEntryID>,<attrOID>,<someValue>)
+	tx.Bucket(name).PutKey(key) // key+value == key, no entry in "value column"
+
+	// ... or in some cases ...
+
+	key := dib.EncodeKey(<BigEndianEntryID>,<attrOID>,nil)
+	value := []byte(<someValue>)
+	tx.Bucket(name).Put(key,value) // value placed in actual "value column"
+```
+
+That's fine for static data, but real-life users need to be able to interact with **dynamic data** no differently than with conventional static literals. We not only want to declare these values in a filtered SearchRequest operations, but via CompareRequest operations as well.
+
+So, we do this:
+
+```go
+	key := dib.EncodeKey(<BigEndianEntryID>,<attrOID>,nil)
+
+	// value is a closure:
+	tx.Bucket(name).PutDynamic(key, func(_ []byte) []byte{
+		// naturally we need access to the pointer in question,
+		// so steps will need to be taken in that regard.
+		return []byte(strconv.FormatUint(myCounter.Count(), 10)) // base 10
+	})
+```
+
+Now, when a standard query comes along for the ID/attr pair in question, the ***live value*** is returned. The caller won't know the difference, which is the whole point ;).
 
 ## Logging
 
