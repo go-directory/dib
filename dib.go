@@ -32,7 +32,6 @@ A DSA is expected to only operate a single instance of this type.
 type DirectoryInformationBase struct {
 	DITs     map[string]*DirectoryInformationTree
 	BuiltIns map[string]*DirectoryInformationTree
-	Loglevel *BitValue
 	Config   *config.Config
 	ord      []string
 }
