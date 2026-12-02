@@ -9,6 +9,7 @@ import (
 	"github.com/go-directory/config"
 )
 
+// work-in-progress
 func TestDIB(t *testing.T) {
 	rollbackIfErr := func(tx Tx, err error) {
 		if err != nil {
