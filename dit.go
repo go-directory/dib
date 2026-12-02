@@ -31,7 +31,7 @@ reside in a single backend instance that is already home to other branches.
 type DirectoryInformationTree struct {
 	SubPol uint8                                // subordinates policy: 0:disabled 1:numSub 2:hasSub 3:both
 	Glue   map[string]*DirectoryInformationTree // glued subordinates
-	Single bool				    // DIT is a single entry
+	Single bool                                 // DIT is a single entry
 	dib    *DirectoryInformationBase            // pointer reference to top-level context
 	db     Database                             // actual backend database
 	dir    string                               // data directory (persistent only)
