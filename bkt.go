@@ -24,7 +24,7 @@ compute) this data using conventional means (even when using
 an ephemeral DIT).
 
 Instead, use of a stored procedure allows for a "source" --
-such as a "counter" type via pointer reference -- to be 
+such as a "counter" type via pointer reference -- to be
 "wrapped" as a procedural call. It is only executed when it
 is called -- directly or indirectly -- following receipt of a
 directory operation such as a "SearchRequest" or "CompareRequest".
@@ -43,12 +43,13 @@ new stored procedure.
 
 At present, only ephemeral DITs allow use of stored procedures.
 */
-type StoredProcedure func([]byte) []byte
+type StoredProcedure func() []byte
 
 /*
 pBucket implements a persistent [Bucket].
 */
 type pBucket struct {
+	sp map[string]StoredProcedure
 	bk *bolt.Bucket
 }
 
@@ -60,6 +61,7 @@ type eBucket struct {
 	seq   uint64
 	sort  bool
 	root  *eBucket
+	sp    map[string]StoredProcedure
 	kv    map[string]any
 	bk    map[string]*eBucket
 	tx    Tx
@@ -111,9 +113,22 @@ func (r *eBucket) ForEach(fn func(k, v []byte) error) error {
 	var err error
 	c := r.Cursor()
 	for k, v := c.First(); k != nil && err == nil; k, v = c.Next() {
-		err = fn(k, v)
-		emitErr(err)
+		if len(v) > 0 {
+			switch k[0] {
+			case 0x0:
+				err = fn(k, v)
+			case 0x1:
+				emitT("%T.ForEach [DBR]: recursing into bucket %v", *r, k)
+				err = r.Tx().Bucket(k).ForEach(fn)
+				emitT("%T.ForEach [DBR]: exiting bucket %v", *r, k)
+			}
+		} else {
+			err = fn(k, v)
+		}
 	}
+
+	emitErr(err)
+
 	return err
 }
 
@@ -126,8 +141,25 @@ modify the Bucket; this will result in undefined behavior.
 */
 func (r *pBucket) ForEach(fn func(k, v []byte) error) (err error) {
 	if r.bk != nil {
-		err = r.bk.ForEach(fn)
-		emitErr(err)
+		//err = r.bk.ForEach(fn)
+		//emitErr(err)
+
+		var err error
+		c := r.Cursor()
+		for k, v := c.First(); k != nil && err == nil; k, v = c.Next() {
+			if len(v) > 0 {
+				switch k[0] {
+				case 0x0:
+					err = fn(k, v)
+				case 0x1:
+					emitT("%T.ForEach [DBR]: recursing into bucket %v", *r, k)
+					err = r.Tx().Bucket(k).ForEach(fn)
+					emitT("%T.ForEach [DBR]: exiting bucket %v", *r, k)
+				}
+			} else {
+				err = fn(k, v)
+			}
+		}
 	}
 	return
 }
@@ -246,21 +278,44 @@ value.
 "Values" of this form are accessed using the standard "Get" method.
 */
 func (r *eBucket) PutDynamic(key []byte, dynFunc StoredProcedure) {
-        k := keyString(key)
-        if r.kv == nil {
-                r.kv = make(map[string]any)
-        }
-        if _, exists := r.kv[k]; !exists {
-                r.insertKey(k)
-        }
-        r.kv[k] = dynFunc
+	if len(key) > 0 && key[0] == 0x2 {
+		k := keyString(key)
+		if r.kv == nil {
+			r.kv = make(map[string]any)
+		}
+		if r.sp == nil {
+			r.sp = make(map[string]StoredProcedure)
+		}
+		if _, exists := r.kv[k]; !exists {
+			r.insertKey(k)
+		}
+		r.sp[k] = dynFunc
+		r.kv[k] = key
+	}
 }
 
 /*
-PutDynamic performs no useful task. Stored procedures are only supported
-on ephemeral backends.
+PutDynamic assigns the provided dynamic caller to the receiver's
+dynamic registry in association with the provided key.
+
+The key should be in the standard <id><attr> format, minus any
+value.
+
+The dynFunc instance should be that which returns the needed
+value.
+
+"Values" of this form are accessed using the standard "Get" method.
 */
-func (_ *pBucket) PutDynamic(_ []byte, _ StoredProcedure) {}
+func (r *pBucket) PutDynamic(key []byte, dynFunc StoredProcedure) {
+	if len(key) > 0 && key[0] == 0x2 {
+		if r.sp == nil {
+			r.sp = make(map[string]StoredProcedure)
+		}
+		r.sp[keyString(key)] = dynFunc
+		err := r.PutKey(key)
+		emitErr(err)
+	}
+}
 
 /*
 Exists returns a Boolean value indicative of the provided
@@ -277,8 +332,15 @@ func (r *pBucket) Exists(key []byte) bool {
 Get returns the []byte value associated with key.
 */
 func (r *pBucket) Get(key []byte) (val []byte) {
-	if !r.IsZero() && r.bk != nil {
-		val = r.bk.Get(key)
+	if !r.IsZero() && r.bk != nil && len(key) > 0 {
+		switch key[0] {
+		case 0x0:
+			val = r.bk.Get(key)
+		case 0x2:
+			if fn, ok := r.sp[keyString(key)]; ok {
+				val = fn()
+			}
+		}
 	}
 
 	return
@@ -299,13 +361,15 @@ func (r *eBucket) Exists(key []byte) bool {
 Get returns the []byte value associated with key.
 */
 func (r *eBucket) Get(key []byte) (val []byte) {
-	if value, ok := r.kv[keyString(key)]; ok {
-		switch tv := value.(type) {
-		case []byte:
-			val = tv
-		case StoredProcedure:
-			val = tv(key)
-			println(string(val))
+	k := keyString(key)
+	if value, ok := r.kv[k]; ok {
+		switch key[0] {
+		case 0x0:
+			val = value.([]byte)
+		case 0x2:
+			if fn, ok := r.sp[k]; ok {
+				val = fn()
+			}
 		}
 	}
 
@@ -496,6 +560,7 @@ func (r *pBucket) DeleteBucket(key []byte) error {
 	var err error = ErrNilTx
 	if !r.Tx().IsZero() {
 		err = r.bk.DeleteBucket(key)
+		emitErr(err)
 	}
 	return err
 }
@@ -528,6 +593,9 @@ func (r *pBucket) Delete(key []byte) error {
 	var err error = ErrNilTx
 	if !r.Tx().IsZero() {
 		if r.bk != nil {
+			if r.sp != nil {
+				delete(r.sp, keyString(key))
+			}
 			err = r.bk.Delete(key)
 		}
 	}
@@ -539,7 +607,11 @@ Delete returns an error following an attempt to remove key and its associated
 value from within the receiver instance.
 */
 func (r *eBucket) Delete(k []byte) error {
-	key := string(k)
+	key := keyString(k)
+	if r.sp != nil {
+		delete(r.sp, key)
+	}
+
 	if _, exists := r.kv[key]; exists {
 		delete(r.kv, key)
 		r.deleteKey(key)

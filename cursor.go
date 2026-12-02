@@ -60,15 +60,18 @@ func (r *eCursor) First() ([]byte, []byte) {
 
 	r.current = 0
 	var (
-		key = r.keys[r.current]
+		key  = r.keys[r.current]
 		bkey = []byte(key)
-		val []byte
+		val  []byte
 	)
-	switch tv := r.bk.kv[key].(type) {
-	case []byte:
-		val = tv
-	case StoredProcedure:
-		val = tv(bkey)
+
+	switch key[0] {
+	case 0x0:
+		val = r.bk.kv[key].([]byte)
+	case 0x2:
+		if fn, ok := r.bk.sp[key]; ok {
+			val = fn()
+		}
 	}
 
 	return bkey, val
@@ -79,25 +82,32 @@ Last returns the last (final) key and value byte slices.
 */
 func (r *eCursor) Last() ([]byte, []byte) {
 	r.current = len(r.keys) - 1
-        var (   
-                key = r.keys[r.current]
-                bkey = []byte(key)
-                val []byte
-        )
-        switch tv := r.bk.kv[key].(type) {
-        case []byte:
-                val = tv
-        case StoredProcedure:
-                val = tv(bkey)
-        }
+	var (
+		key  = r.keys[r.current]
+		bkey = []byte(key)
+		val  []byte
+	)
 
-        return bkey, val
+	switch key[0] {
+	case 0x0:
+		val = r.bk.kv[key].([]byte)
+	case 0x2:
+		if fn, ok := r.bk.sp[key]; ok {
+			val = fn()
+		}
+	}
+
+	return bkey, val
 }
 
 func (r *eCursor) Delete() error {
 	var err error
 	if !r.IsZero() {
-		delete(r.bk.kv, r.keys[r.current])
+		k := r.keys[r.current]
+		if r.bk.sp != nil {
+			delete(r.bk.sp, k)
+		}
+		delete(r.bk.kv, k)
 	}
 	return err
 }
@@ -110,17 +120,19 @@ func (r *eCursor) Seek(key []byte) ([]byte, []byte) {
 	for i, _key := range r.keys {
 		if _key >= k {
 			r.current = i
-		        var (   
-		                val []byte
-		        )
-		        switch tv := r.bk.kv[k].(type) {
-		        case []byte:
-		                val = tv
-		        case StoredProcedure:
-		                val = tv(key)
-		        }
-		
-		        return key, val
+			var (
+				val []byte
+			)
+			switch key[0] {
+			case 0x0:
+				val = r.bk.kv[k].([]byte)
+			case 0x2:
+				if fn, ok := r.bk.sp[k]; ok {
+					val = fn()
+				}
+			}
+
+			return key, val
 		}
 	}
 	return nil, nil
@@ -138,19 +150,22 @@ func (r *eCursor) Next() ([]byte, []byte) {
 	if r.current >= len(r.keys) {
 		return nil, nil
 	}
-        var (   
-                key = r.keys[r.current]
-                bkey = []byte(key)
-                val []byte
-        )
-        switch tv := r.bk.kv[key].(type) {
-        case []byte:
-                val = tv
-        case StoredProcedure:
-                val = tv(bkey)
-        }
+	var (
+		key  = r.keys[r.current]
+		bkey = []byte(key)
+		val  []byte
+	)
 
-        return bkey, val
+	switch key[0] {
+	case 0x0:
+		val = r.bk.kv[key].([]byte)
+	case 0x2:
+		if fn, ok := r.bk.sp[key]; ok {
+			val = fn()
+		}
+	}
+
+	return bkey, val
 }
 
 /*
@@ -162,19 +177,22 @@ func (r *eCursor) Prev() ([]byte, []byte) {
 		return nil, nil
 	}
 
-        var (   
-                key = r.keys[r.current]
-                bkey = []byte(key)
-                val []byte
-        )
-        switch tv := r.bk.kv[key].(type) {
-        case []byte:
-                val = tv
-        case StoredProcedure:
-                val = tv(bkey)
-        }
+	var (
+		key  = r.keys[r.current]
+		bkey = []byte(key)
+		val  []byte
+	)
 
-        return bkey, val
+	switch key[0] {
+	case 0x0:
+		val = r.bk.kv[key].([]byte)
+	case 0x2:
+		if fn, ok := r.bk.sp[key]; ok {
+			val = fn()
+		}
+	}
+
+	return bkey, val
 }
 
 /*
@@ -194,31 +212,45 @@ pCursor implements a Cursor for traversing keys and values in a *[pBucket]
 instance.
 */
 type pCursor struct {
-	c  *bolt.Cursor
+	c *bolt.Cursor
 }
 
 /*
 First returns the first key and value byte slices.
 */
 func (r *pCursor) First() ([]byte, []byte) {
+	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
-			return r.c.First()
+			k, v = r.c.First()
+			switch k[0] {
+			case 0x2:
+				if fn, ok := r.Bucket().(*pBucket).sp[keyString(k)]; ok {
+					v = fn()
+				}
+			}
 		}
 	}
-	return nil, nil
+	return k, v
 }
 
 /*
 First returns the last (final) key and value byte slices.
 */
 func (r *pCursor) Last() ([]byte, []byte) {
+	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
-			return r.c.Last()
+			k, v = r.c.Last()
+			switch k[0] {
+			case 0x2:
+				if fn, ok := r.Bucket().(*pBucket).sp[keyString(k)]; ok {
+					v = fn()
+				}
+			}
 		}
 	}
-	return nil, nil
+	return k, v
 }
 
 func (r *pCursor) Delete() error {
@@ -234,36 +266,58 @@ func (r *pCursor) Delete() error {
 Seek returns the specified key and value byte slices.
 */
 func (r *pCursor) Seek(key []byte) ([]byte, []byte) {
+	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
-			return r.c.Seek(key)
+			switch key[0] {
+			case 0x0:
+				k, v = r.c.Seek(key)
+			case 0x2:
+				if fn, ok := r.Bucket().(*pBucket).sp[keyString(key)]; ok {
+					k, v = key, fn()
+				}
+			}
 		}
 	}
-	return nil, nil
+	return k, v
 }
 
 /*
 Next returns the next (subsequent) key and value byte slices.
 */
 func (r *pCursor) Next() ([]byte, []byte) {
+	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
-			return r.c.Next()
+			k, v = r.c.Next()
+			switch k[0] {
+			case 0x2:
+				if fn, ok := r.Bucket().(*pBucket).sp[keyString(k)]; ok {
+					v = fn()
+				}
+			}
 		}
 	}
-	return nil, nil
+	return k, v
 }
 
 /*
 Previous returns the previous (antecedent) key and value byte slices.
 */
 func (r *pCursor) Prev() ([]byte, []byte) {
+	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
-			return r.c.Prev()
+			k, v = r.c.Prev()
+			switch k[0] {
+			case 0x2:
+				if fn, ok := r.Bucket().(*pBucket).sp[keyString(k)]; ok {
+					v = fn()
+				}
+			}
 		}
 	}
-	return nil, nil
+	return k, v
 }
 
 /*
