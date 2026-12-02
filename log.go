@@ -42,8 +42,9 @@ var LogLevel uint16
 
 const (
 	// not to exceed uint16
-	logError   uint16 = 1 << iota // 1
-	logWarning                    // 2
-	logTrace                      // 4
-	logInfo                       // 8
+	logError    uint16 = 1 << iota // 1
+	logWarning                     // 2
+	logTrace                       // 4
+	logInfo                        // 8
+	logMoreInfo                    // 16
 )

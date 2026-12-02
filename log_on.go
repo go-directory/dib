@@ -70,6 +70,15 @@ func emitI(m string, v ...any) {
 	}
 }
 
+/*
+emitM emits moar informational events.
+*/
+func emitM(m string, v ...any) {
+	if LogLevel&logMoreInfo != 0 {
+		emit(m, v...)
+	}
+}
+
 func emitErr(err error) {
 	if err != nil {
 		emitE(err.Error())
