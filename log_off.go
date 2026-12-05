@@ -25,6 +25,7 @@ to the following available "verbosity bit values":
   - 2 (warning)
   - 4 (trace)
   - 8 (info)
+  - 16 (more info)
 
 To enable errors and warnings within "packageX", set its global
 to three (3). Or, to enable everything except trace, set the global
@@ -59,6 +60,8 @@ func emitT(_ string, _ ...any) {}
 func emitI(_ string, _ ...any) {}
 func emitM(_ string, _ ...any) {}
 func emitErr(_ error)          {}
+
+func llabel(_ int) string { return `` }
 
 func init() {
 	eventLogger = NullLogger{}

@@ -85,6 +85,18 @@ func emitErr(err error) {
 	}
 }
 
+func llabel(typ int) (label string) {
+	label = `[?]`
+	switch typ {
+	case 1:
+		label = `[E]`
+	case 2:
+		label = `[P]`
+	}
+
+	return
+}
+
 /*
 emit is the core function that actually emits events
 to the configured [Logger]. This variable is set via
@@ -95,7 +107,7 @@ var emit func(string, ...any)
 // default emitter
 func defaultEmitter(m string, v ...any) {
 	ts := string(genTimeNow(true))
-	eventLogger.Printf(ts+" "+m, v...)
+	eventLogger.Printf(ts+" [DIB] "+m, v...)
 }
 
 func init() {
