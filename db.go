@@ -14,14 +14,26 @@ import (
 )
 
 func NewDatabase(typ int) (base Database, err error) {
+	label := llabel(typ)
+	emitT("[DIT] %s NewDatabase: init", label)
+
 	switch typ {
 	case 1:
 		base = &eDB{
 			bk:   make(map[string]*eBucket, 0),
 			lock: &sync.RWMutex{},
+			sp:   make(map[string]StoredProcedure),
 		}
+		emitT("[DIT] %s NewDatabase: "+
+			"alloc=map[string]*eBucket", label)
+		emitT("[DIT] %s NewDatabase: "+
+			"alloc=map[string]StoredProcedure", label)
 	case 2:
-		base = &pDB{}
+		base = &pDB{
+			sp: make(map[string]StoredProcedure),
+		}
+		emitT("[DIT] %s NewDatabase: "+
+			"alloc=map[string]StoredProcedure", label)
 	default:
 		err = ErrNilBackend
 	}
@@ -73,6 +85,7 @@ pDB defines a traditional *[bolt.DB] instance and qualifies the
 */
 type pDB struct {
 	db *bolt.DB
+	sp map[string]StoredProcedure
 }
 
 /*
@@ -93,7 +106,8 @@ by a call to fn.
 */
 func (r *pDB) Batch(fn func(Tx) error) error {
 	return r.db.Batch(func(btx *bolt.Tx) error {
-		return fn(&pTx{tx: btx})
+		emitT("[DB] %s Batch: start", llabel(r.Type()))
+		return fn(&pTx{db: r, tx: btx})
 	})
 }
 
@@ -101,7 +115,10 @@ func (r *pDB) Batch(fn func(Tx) error) error {
 Close returns an error following an attempt to close the underlying
 */
 func (r *pDB) Close() error {
-	return r.db.Close()
+	err := r.db.Close()
+	emitErr(err)
+	emitT("[DB] %s Close: err=%t", llabel(r.Type()), err != nil)
+	return err
 }
 
 /*
@@ -116,7 +133,8 @@ View returns an error following an attempt to begin a new view [Tx].
 */
 func (r *pDB) View(fn func(tx Tx) error) error {
 	return r.db.View(func(btx *bolt.Tx) error {
-		return fn(&pTx{tx: btx})
+		emitT("[DB] %s View: start", llabel(r.Type()))
+		return fn(&pTx{db: r, tx: btx})
 	})
 }
 
@@ -124,9 +142,11 @@ func (r *pDB) View(fn func(tx Tx) error) error {
 Begin returns an instance of [Tx] alongside an error following an attempt
 to begin a new transaction.
 */
-func (r *pDB) Begin(writeable bool) (Tx, error) {
-	t, err := r.db.Begin(writeable)
-	return &pTx{tx: t}, err
+func (r *pDB) Begin(writable bool) (Tx, error) {
+	emitT("[DB] %s Begin: writable=%t", llabel(r.Type()), writable)
+	t, err := r.db.Begin(writable)
+	emitErr(err)
+	return &pTx{db: r, tx: t}, err
 }
 
 /*
@@ -165,7 +185,8 @@ Update calls *[bolt.DB.Update] and bears an identical signature.
 */
 func (r *pDB) Update(fn func(tx Tx) error) (err error) {
 	return r.db.Update(func(btx *bolt.Tx) error {
-		return fn(&pTx{tx: btx})
+		emitT("[DB] %s Update: start", llabel(r.Type()))
+		return fn(&pTx{db: r, tx: btx})
 	})
 }
 
@@ -177,6 +198,7 @@ content such as the cn=Monitor DIT. Instances of this type qualify the
 */
 type eDB struct {
 	bk   map[string]*eBucket
+	sp   map[string]StoredProcedure
 	lock *sync.RWMutex
 	txid int
 }
@@ -195,6 +217,7 @@ interface signature requirements with respect to [Database].
 */
 func (r *eDB) Batch(fn func(Tx) error) error {
 	return r.Update(func(tx Tx) error {
+		emitT("[DB] %s Batch: start", llabel(r.Type()))
 		return fn(tx)
 	})
 }
@@ -216,7 +239,10 @@ Close always returns a nil error, as this method is not applicable for the
 receiver instance type.  This method exists only to satisfy Go's interface
 signature requirements with respect to the [Database] type.
 */
-func (r *eDB) Close() error { return nil }
+func (r *eDB) Close() error {
+	emitT("[DB] %s Close: err=%t", llabel(r.Type()), false)
+	return nil
+}
 
 /*
 Path returns the path to the currently open Database.
@@ -255,12 +281,15 @@ Update returns an error following an attempt to execute fn to commit [Tx] tx.
 */
 func (r *eDB) Update(fn func(tx Tx) error) error {
 	if r.IsZero() {
-		return ErrNilReceiver
+		err := ErrNilReceiver
+		emitErr(err)
+		return err
 	}
 	r.lock.Lock()         // acquire write lock
 	defer r.lock.Unlock() // release write lock when function returns
 	r.txid += 1
 
+	emitT("[DB] %s Update: start", llabel(r.Type()))
 	mtx := &eTx{
 		txid:     r.txid,
 		store:    r,
@@ -274,18 +303,24 @@ View returns an error following an attempt to begin a new view transaction.
 */
 func (r *eDB) View(fn func(tx Tx) error) error {
 	if r.IsZero() {
-		return ErrNilReceiver
+		err := ErrNilReceiver
+		emitErr(err)
+		return err
 	}
+
 	r.lock.RLock()         // acquire read lock
 	defer r.lock.RUnlock() // release read lock when function returns
 	r.txid += 1
 
+	emitT("[DB] %s View: start", llabel(r.Type()))
 	mtx := &eTx{
 		txid:     r.txid,
 		store:    r,
 		bk:       r.bk,
 		writable: false}
-	return fn(mtx)
+	err := fn(mtx)
+	emitErr(err)
+	return err
 }
 
 /*
@@ -293,6 +328,7 @@ Begin returns an instance of [Tx] alongside an error following an attempt
 to begin a new transaction.
 */
 func (r *eDB) Begin(writable bool) (Tx, error) {
+	emitT("[DB] %s Begin: writable=%t", llabel(r.Type()), writable)
 	r.txid += 1
 	return &eTx{
 		txid:     r.txid,
