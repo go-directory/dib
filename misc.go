@@ -5,7 +5,17 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"time"
+	"uuid"
+)
+
+var newUUID = uuid.New
+
+var (
+	puint = strconv.ParseUint
+	fuint = strconv.FormatUint
 )
 
 /*
@@ -14,6 +24,9 @@ where two bool comparisons are to be performed under an
 "and" context.
 */
 func mCondA(a, b bool) bool { return a && b }
+
+var timeNow = time.Now
+var timeSince = time.Since
 
 /*
 mCondO is a cheap means to reduce cyclomatic complexity
@@ -160,7 +173,7 @@ func EncodeKey(eid uint64, attr, val []byte) []byte {
 }
 
 /*
-DecodeKey returns eid, aid and sub following an attempt to
+DecodeKey returns eid, aid and val following an attempt to
 decode the input big endian b.
 
 See also [EncodeKey].
@@ -172,8 +185,12 @@ func DecodeKey(b []byte) (eid uint64, attr, val []byte) {
 	} else if len(b) >= 12 {
 		eid = btoi(b[0:8])
 		mark := int(binary.BigEndian.Uint32(b[8:12])) + 12
-		attr = b[12:mark]
-		val = b[mark:]
+		// protect against inappropriate encoding
+		// submissions causing a panic ..
+		if len(b) >= mark {
+			attr = b[12:mark]
+			val = b[mark:]
+		}
 	}
 	return
 }
