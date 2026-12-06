@@ -62,6 +62,7 @@ type Tx interface {
 	CreateBucketIfNotExists([]byte) (Bucket, error)
 	DeleteBucket([]byte) error
 	ForEach(func([]byte, Bucket) error) error
+	DB() Database
 	ID() int
 	Rollback() error
 	Writable() bool
