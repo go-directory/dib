@@ -79,7 +79,10 @@ var (
 	bTrimR = bytes.TrimRight
 )
 
-var mkdir = os.Mkdir
+var  (
+	mkdir = os.Mkdir
+	getEnv = os.Getenv
+)
 
 func getFlockPath(path string) string {
 	path = strings.TrimSpace(path)
