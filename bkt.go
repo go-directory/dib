@@ -40,8 +40,6 @@ appropriate junctions.
 
 See the "Bucket.PutDynamic" method for a means of adding a
 new stored procedure.
-
-At present, only ephemeral DITs allow use of stored procedures.
 */
 type StoredProcedure func() []byte
 
@@ -49,8 +47,8 @@ type StoredProcedure func() []byte
 pBucket implements a persistent [Bucket].
 */
 type pBucket struct {
-	sp map[string]StoredProcedure
 	bk *bolt.Bucket
+	db Database
 }
 
 /*
@@ -61,7 +59,6 @@ type eBucket struct {
 	seq   uint64
 	sort  bool
 	root  *eBucket
-	sp    map[string]StoredProcedure
 	kv    map[string]any
 	bk    map[string]*eBucket
 	tx    Tx
@@ -75,9 +72,10 @@ type eBucket struct {
 Tx returns the tx of the Bucket.
 */
 func (r *eBucket) Tx() Tx {
-	var tx Tx = &eTx{}
+	var tx = &eTx{}
 	if !r.IsZero() {
-		tx = r.tx
+		tx = r.tx.(*eTx)
+		emitT("[BUCKET] %s Tx: new", llabel(r.Type()))
 	}
 
 	return tx
@@ -87,11 +85,17 @@ func (r *eBucket) Tx() Tx {
 Tx returns the tx of the Bucket.
 */
 func (r *pBucket) Tx() Tx {
-	var tx *pTx = &pTx{}
+	var tx = &pTx{}
 	if !r.IsZero() {
 		if r.bk != nil {
 			tx.tx = r.bk.Tx()
+			tx.db = r.db
+			emitT("[BUCKET] %s Tx: new", llabel(r.Type()))
+		} else {
+			emitT("PBKTX WTF")
 		}
+	} else {
+		emitT("PBKTX WTF2")
 	}
 
 	return tx
@@ -113,18 +117,42 @@ func (r *eBucket) ForEach(fn func(k, v []byte) error) error {
 	var err error
 	c := r.Cursor()
 	for k, v := c.First(); k != nil && err == nil; k, v = c.Next() {
-		if len(v) > 0 {
-			switch k[0] {
-			case 0x0:
-				err = fn(k, v)
-			case 0x1:
-				emitT("%T.ForEach [DBR]: recursing into bucket %v", *r, k)
-				err = r.Tx().Bucket(k).ForEach(fn)
-				emitT("%T.ForEach [DBR]: exiting bucket %v", *r, k)
+		_, at, val := DecodeKey(k)
+		v1 := len(v) > 0
+		v2 := len(val) > 0
+		if v1 && !v2 {
+			label := llabel(r.Type())
+			switch len(v) {
+			case 1:
+				switch v[0] {
+				case 0x1:
+					// bucket reference
+					emitT("[BUCKET] %s [DBR] ForEach: recursing into bucket %v",
+						label, k)
+					err = r.Tx().Bucket(v[1:]).ForEach(fn)
+					emitT("[BUCKET] %s [DBR] ForEach: exited bucket %v",
+						label, k)
+					continue
+				case 0x2:
+					// stored procedure?
+					if spreg := r.Tx().DB().(*eDB).sp; spreg != nil {
+						emitT("[BUCKET] %s [SP] ForEach: key=%q", label, at)
+						var sp StoredProcedure
+						var found bool
+						if sp, found = spreg[keyString(k)]; found { // try key as-is
+							v = sp()
+						} else if sp, found = spreg[keyString(at)]; found { // attr fallback
+							v = sp()
+						}
+						emitT("[BUCKET] %s [SP] ForEach: key=%q ok=%t",
+							label, at, found)
+					}
+				}
 			}
-		} else {
-			err = fn(k, v)
+		} else if v2 {
+			v = val
 		}
+		err = fn(k, v)
 	}
 
 	emitErr(err)
@@ -141,26 +169,49 @@ modify the Bucket; this will result in undefined behavior.
 */
 func (r *pBucket) ForEach(fn func(k, v []byte) error) (err error) {
 	if r.bk != nil {
-		//err = r.bk.ForEach(fn)
-		//emitErr(err)
-
 		var err error
 		c := r.Cursor()
 		for k, v := c.First(); k != nil && err == nil; k, v = c.Next() {
-			if len(v) > 0 {
-				switch k[0] {
-				case 0x0:
-					err = fn(k, v)
-				case 0x1:
-					emitT("%T.ForEach [DBR]: recursing into bucket %v", *r, k)
-					err = r.Tx().Bucket(k).ForEach(fn)
-					emitT("%T.ForEach [DBR]: exiting bucket %v", *r, k)
+			_, at, val := DecodeKey(k)
+			v1 := len(v) > 0
+			v2 := len(val) > 0
+			if v1 && !v2 {
+				label := llabel(r.Type())
+				switch len(v) {
+				case 1:
+					switch v[0] {
+					case 0x1:
+						// bucket reference
+						emitT("[BUCKET] %s [DBR] ForEach: recursing into bucket %v", label, k)
+						err = r.Tx().Bucket(v[1:]).ForEach(fn)
+						emitT("[BUCKET] %s [DBR] ForEach: exited bucket %v", label, k)
+						continue
+					case 0x2:
+						// stored procedure?
+						if spreg := r.Tx().DB().(*pDB).sp; spreg != nil {
+							var sp StoredProcedure
+							var found bool
+							emitT("[BUCKET] %s [SP] ForEach: key=%q", label, at)
+							if sp, found = spreg[keyString(k)]; found { // try key as-is
+								v = sp()
+							} else if sp, found = spreg[keyString(at)]; found { // attr fallback
+								v = sp()
+							}
+							emitT("[BUCKET] %s [SP] ForEach: key=%q ok=%t",
+								label, at, found)
+						}
+					}
 				}
-			} else {
-				err = fn(k, v)
+			} else if v2 {
+				v = val
 			}
+
+			err = fn(k, v)
 		}
+
+		emitErr(err)
 	}
+
 	return
 }
 
@@ -229,11 +280,16 @@ func (r *eBucket) Cursor() Cursor {
 		return c
 	}
 	// Use existing keys slice; copy for cursor isolation
-	keys := make([]string, len(r.keys))
+	label := llabel(r.Type())
+	kl := len(r.keys)
+	keys := make([]string, kl)
+	emitT("[BUCKET] %s Cursor: alloc=[]string, len=%d",
+		label, kl)
 	copy(keys, r.keys)
 	c.store = r.store
 	c.keys = keys
 	c.bk = r
+	emitT("[BUCKET] %s Cursor: new", label)
 	return c
 }
 
@@ -243,7 +299,9 @@ Cursor returns an instance of [Cursor].
 func (r *pBucket) Cursor() Cursor {
 	var c *pCursor = &pCursor{}
 	if r.bk != nil {
+		label := llabel(r.Type())
 		c.c = r.bk.Cursor()
+		emitT("[BUCKET] %s Cursor: new", label)
 	}
 
 	return c
@@ -261,9 +319,7 @@ keys sorted naturally if a value of true is provided.
 
 A value of false, the default, disables natural sorting.
 */
-func (r *eBucket) Sort(b bool) {
-	r.sort = b
-}
+func (r *eBucket) Sort(b bool) { r.sort = b }
 
 /*
 PutDynamic assigns the provided dynamic caller to the receiver's
@@ -278,19 +334,23 @@ value.
 "Values" of this form are accessed using the standard "Get" method.
 */
 func (r *eBucket) PutDynamic(key []byte, dynFunc StoredProcedure) {
-	if len(key) > 0 && key[0] == 0x2 {
+	if len(key) > 0 {
+		label := llabel(r.Type())
 		k := keyString(key)
 		if r.kv == nil {
 			r.kv = make(map[string]any)
-		}
-		if r.sp == nil {
-			r.sp = make(map[string]StoredProcedure)
+			emitT("[BUCKET] %s PutDynamic: "+
+				"key=%q alloc=map[string]any",
+				label, key)
 		}
 		if _, exists := r.kv[k]; !exists {
 			r.insertKey(k)
 		}
-		r.sp[k] = dynFunc
-		r.kv[k] = key
+		r.Tx().DB().(*eDB).sp[keyString(key)] = dynFunc
+		emitT("[BUCKET] %s PutDynamic: After alloc: %#v",
+			label, r.Tx().DB().(*eDB).sp[keyString(key)])
+		r.kv[k] = []byte{0x2} // SP indicator
+		emitT("[BUCKET] %s PutDynamic: key=%q", label, key)
 	}
 }
 
@@ -307,13 +367,13 @@ value.
 "Values" of this form are accessed using the standard "Get" method.
 */
 func (r *pBucket) PutDynamic(key []byte, dynFunc StoredProcedure) {
-	if len(key) > 0 && key[0] == 0x2 {
-		if r.sp == nil {
-			r.sp = make(map[string]StoredProcedure)
-		}
-		r.sp[keyString(key)] = dynFunc
-		err := r.PutKey(key)
-		emitErr(err)
+	if len(key) > 0 {
+		label := llabel(r.Type())
+		r.Tx().DB().(*pDB).sp[keyString(key)] = dynFunc
+		emitT("[BUCKET] %s PutDynamic: After alloc: %#v",
+			label, r.Tx().DB().(*pDB).sp[keyString(key)])
+		emitErr(r.Put(key, []byte{0x2}))
+		emitT("[BUCKET] %s [SP] PutDynamic: new key=%q", label, key)
 	}
 }
 
@@ -333,14 +393,23 @@ Get returns the []byte value associated with key.
 */
 func (r *pBucket) Get(key []byte) (val []byte) {
 	if !r.IsZero() && r.bk != nil && len(key) > 0 {
-		switch key[0] {
-		case 0x0:
-			val = r.bk.Get(key)
-		case 0x2:
-			if fn, ok := r.sp[keyString(key)]; ok {
-				val = fn()
+		k := keyString(key)
+		val = r.bk.Get(key)
+		literal := true
+		label := llabel(r.Type())
+		switch len(val) {
+		case 1:
+			switch val[0] {
+			case 0x2:
+				emitT("[BUCKET] %s Get: try SP for key %q", label, k)
+				if fn, found := r.Tx().DB().(*pDB).sp[k]; found {
+					val = fn()
+					literal = false
+				}
 			}
 		}
+		emitT("[BUCKET] %s Get: found key=%q val_len=%d literal=%t",
+			label, key, len(val), literal)
 	}
 
 	return
@@ -363,14 +432,22 @@ Get returns the []byte value associated with key.
 func (r *eBucket) Get(key []byte) (val []byte) {
 	k := keyString(key)
 	if value, ok := r.kv[k]; ok {
-		switch key[0] {
-		case 0x0:
-			val = value.([]byte)
-		case 0x2:
-			if fn, ok := r.sp[k]; ok {
-				val = fn()
+		x := value.([]byte)
+		literal := true
+		switch len(x) {
+		case 1:
+			switch x[0] {
+			case 0x2:
+				if fn, found := r.Tx().DB().(*eDB).sp[k]; found {
+					val = fn()
+					literal = false
+				}
 			}
+		default:
+			val = x
 		}
+		emitT("[BUCKET] %s Get: found key=%q val_len=%d literal=%t",
+			llabel(r.Type()), key, len(val), literal)
 	}
 
 	return
@@ -383,6 +460,8 @@ within the receiver instance.
 func (r *pBucket) Put(key, value []byte) error {
 	err := r.bk.Put(key, value)
 	emitErr(err)
+	emitT("[BUCKET] %s Put: found key=%q val_len=%d",
+		llabel(r.Type()), key, len(value))
 	return err
 }
 
@@ -402,6 +481,8 @@ func (r *pBucket) PutBig(key []byte, values [][]byte) error {
 func (r *eBucket) insertKey(key string) {
 	if r.pos == nil {
 		r.pos = make(map[string]int, len(r.kv))
+		emitT("[BUCKET] %s key=%q alloc=map[string]int",
+			llabel(r.Type()), key)
 	}
 	if r.sort {
 		// find insertion index using binary search on keys
@@ -435,9 +516,15 @@ This method is NOT intended for use with regards to "blob"-based multi
 valued key values.
 */
 func (r *pBucket) PutMirror(a, b []byte, o Bucket) error {
-	emitErr(r.Put(a, b))
-	emitErr(o.Put(b, a))
-	return nil
+	var err error
+	emitT("[BUCKET] %s PutMirror: key=%q <-> val=%q",
+		llabel(r.Type()), a, b)
+	if err = r.Put(a, b); err == nil {
+		err = o.Put(b, a)
+	}
+	emitErr(err)
+
+	return err
 }
 
 /*
@@ -448,9 +535,12 @@ set as the value.
 This is useful for maintaining buckets that are purely ordered keys with
 no values (or where the values are actually part of the key).
 */
-func (r *pBucket) PutKey(a []byte) error {
-	emitErr(r.Put(a, []byte{}))
-	return nil
+func (r *pBucket) PutKey(key []byte) error {
+	err := r.Put(key, []byte{})
+	emitErr(err)
+	emitT("[BUCKET] %s PutKey: key=%q",
+		llabel(r.Type()), key)
+	return err
 }
 
 /*
@@ -479,13 +569,18 @@ instances honor -- such as a positive writability state -- apply here.
 */
 func (r *eBucket) Put(key []byte, v []byte) error {
 	k := keyString(key)
+	label := llabel(r.Type())
 	if r.kv == nil {
 		r.kv = make(map[string]any)
+		emitT("[BUCKET] %s key=%q alloc=map[string]any",
+			label, key)
 	}
 	if _, exists := r.kv[k]; !exists {
 		r.insertKey(k)
 	}
 	r.kv[k] = append([]byte(nil), v...)
+	emitT("[BUCKET] %s Put: found key=%q val_len=%d",
+		label, key, len(v))
 	return nil
 }
 
@@ -534,9 +629,15 @@ This method is NOT intended for use with regards to "blob"-based multi
 valued key values.
 */
 func (r *eBucket) PutMirror(a, b []byte, o Bucket) error {
-	emitErr(r.Put(a, b))
-	emitErr(o.Put(b, a))
-	return nil
+	var err error
+	emitT("[BUCKET] %s PutMirror: key=%q <-> val=%q",
+		llabel(r.Type()), a, b)
+
+	if err = r.Put(a, b); err == nil {
+		err = o.Put(b, a)
+	}
+	emitErr(err)
+	return err
 }
 
 /*
@@ -547,9 +648,13 @@ set as the value.
 This is useful for maintaining buckets that are purely ordered keys with
 no values (or where the values are actually part of the key).
 */
-func (r *eBucket) PutKey(a []byte) error {
-	r.Put(a, []byte{})
-	return nil
+func (r *eBucket) PutKey(key []byte) error {
+	emitT("[BUCKET] %s PutKey: key=%q",
+		llabel(r.Type()), key)
+
+	err := r.Put(key, []byte{})
+	emitErr(err)
+	return err
 }
 
 /*
@@ -560,6 +665,8 @@ func (r *pBucket) DeleteBucket(key []byte) error {
 	var err error = ErrNilTx
 	if !r.Tx().IsZero() {
 		err = r.bk.DeleteBucket(key)
+		emitT("[BUCKET] %s DeleteBucket: key=%q",
+			llabel(r.Type()), key)
 		emitErr(err)
 	}
 	return err
@@ -570,19 +677,24 @@ DeleteBucket deletes a Bucket at the given key. Returns an error if the
 Bucket does not exists, or if the key represents a non-Bucket value.
 */
 func (r *eBucket) DeleteBucket(key []byte) error {
+	k := keyString(key)
+	var err error
+
 	if r.tx.IsZero() {
-		return ErrNilTx
+		err = ErrNilTx
 	} else if !r.Writable() {
-		return ErrNotWritable
+		err = ErrNotWritable
+	} else if _, ok := r.bk[k]; !ok {
+		err = errBucketName(ErrBucketNotFound, k)
 	}
 
-	strKey := keyString(key)
-	if _, ok := r.bk[strKey]; !ok {
-		return errBucketName(ErrBucketNotFound, strKey)
+	if err == nil {
+		delete(r.bk, k)
+		emitT("[BUCKET] %s DeleteBucket: key=%q:",
+			llabel(r.Type()), key)
 	}
-
-	delete(r.bk, strKey)
-	return nil
+	emitErr(err)
+	return err
 }
 
 /*
@@ -592,13 +704,18 @@ value from within the receiver instance.
 func (r *pBucket) Delete(key []byte) error {
 	var err error = ErrNilTx
 	if !r.Tx().IsZero() {
+		label := llabel(r.Type())
 		if r.bk != nil {
-			if r.sp != nil {
-				delete(r.sp, keyString(key))
+			if r.Tx().DB().(*pDB).sp != nil {
+				delete(r.Tx().DB().(*pDB).sp, keyString(key))
+				emitT("[BUCKET] %s [SP] Delete: key=%q",
+					label, key)
 			}
 			err = r.bk.Delete(key)
 		}
+		emitT("[BUCKET] %s Delete: key=%q", label, key)
 	}
+	emitErr(err)
 	return err
 }
 
@@ -608,13 +725,16 @@ value from within the receiver instance.
 */
 func (r *eBucket) Delete(k []byte) error {
 	key := keyString(k)
-	if r.sp != nil {
-		delete(r.sp, key)
+	label := llabel(r.Type())
+	if r.Tx().DB().(*eDB).sp != nil {
+		emitT("[BUCKET] %s [SP] Delete: key=%q", label, key)
+		delete(r.Tx().DB().(*eDB).sp, key)
 	}
 
 	if _, exists := r.kv[key]; exists {
 		delete(r.kv, key)
 		r.deleteKey(key)
+		emitT("[BUCKET] %s Delete: key=%q", label, key)
 	}
 	return nil
 }
@@ -645,9 +765,14 @@ This method is NOT intended for use with regards to "blob"-based multi
 valued key values.
 */
 func (r *pBucket) DeleteMirror(a, b []byte, o Bucket) error {
-	emitErr(r.Delete(a))
-	emitErr(o.Delete(b))
-	return nil
+	var err error
+	if err = r.Delete(a); err == nil {
+		err = r.Delete(b)
+		emitT("[BUCKET] %s DeleteMirror: key=%q <-> val=%q",
+			llabel(r.Type()), a, b)
+	}
+	emitErr(err)
+	return err
 }
 
 /*
@@ -663,9 +788,14 @@ This method is NOT intended for use with regards to "blob"-based multi
 valued key values.
 */
 func (r *eBucket) DeleteMirror(a, b []byte, o Bucket) error {
-	emitErr(r.Delete(a))
-	emitErr(o.Delete(b))
-	return nil
+	var err error
+	if err = r.Delete(a); err == nil {
+		err = r.Delete(b)
+		emitT("[BUCKET] %s DeleteMirror: key=%q <-> val=%q",
+			llabel(r.Type()), a, b)
+	}
+	emitErr(err)
+	return err
 }
 
 /*
@@ -693,12 +823,12 @@ Note that this is inefficient by nature and should only be used
 as a last resort, or in rare special cases.
 */
 func (r *pBucket) Buckets() (b [][]byte) {
-	_ = r.ForEach(func(name, value []byte) error {
+	emitErr(r.ForEach(func(name, value []byte) error {
 		if r.Get(name) == nil {
 			b = append(b, name)
 		}
 		return nil
-	})
+	}))
 
 	return
 }
@@ -730,12 +860,12 @@ Note that this is inefficient by nature and should only be used
 as a last resort, or in rare special cases.
 */
 func (r *pBucket) Keys() (k [][]byte) {
-	r.ForEach(func(name, value []byte) error {
+	emitErr(r.ForEach(func(name, value []byte) error {
 		if r.Get(name) != nil {
 			k = append(k, name)
 		}
 		return nil
-	})
+	}))
 
 	return
 }
@@ -746,6 +876,7 @@ an attempt to create a new [Bucket] identified by name.
 */
 func (r *pBucket) CreateBucket(name []byte) (Bucket, error) {
 	b, err := r.bk.CreateBucket(name)
+	emitT("[BUCKET] %s CreateBucket: key=%q", llabel(r.Type()), name)
 	emitErr(err)
 	return &pBucket{bk: b}, err
 }
@@ -769,6 +900,8 @@ func (r *eBucket) CreateBucket(name []byte) (Bucket, error) {
 		return nil, err
 	}
 
+	label := llabel(r.Type())
+
 	// Create new Bucket
 	r.bk[strName] = &eBucket{
 		store: r.store,
@@ -777,6 +910,11 @@ func (r *eBucket) CreateBucket(name []byte) (Bucket, error) {
 		bk:    make(map[string]*eBucket),
 		kv:    make(map[string]any),
 	}
+	emitT("[BUCKET] %s CreateBucket: name=%q alloc=map[string]any",
+		label, name)
+	emitT("[BUCKET] %s CreateBucket: name=%q alloc=map[string]*eBucket",
+		label, name)
+	emitT("[BUCKET] %s CreateBucket: name=%q", label, name)
 	return r.bk[strName], nil
 }
 
@@ -788,12 +926,16 @@ func (r *eBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 	b := &eBucket{}
 
 	if r.tx.IsZero() {
+		emitErr(ErrNilTx)
 		return b, ErrNilTx
 	}
 
 	// Convert byte slice to string
 	strName := keyString(name)
-	emitT("Creating or calling bucket %q", strName)
+	label := llabel(r.Type())
+
+	emitT("[BUCKET] %s Creating or calling bucket %q",
+		label, strName)
 
 	var ok bool
 	if b, ok = r.bk[strName]; !ok {
@@ -805,8 +947,13 @@ func (r *eBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 			bk:    make(map[string]*eBucket),
 			kv:    make(map[string]any),
 		}
+		emitT("[BUCKET] %s CreateBucketIfNotExists: name=%q alloc=map[string]any",
+			label, name)
+		emitT("[BUCKET] %s CreateBucketIfNotExists: name=%q alloc=map[string]*eBucket",
+			label, name)
 		b = r.bk[strName]
 	}
+	emitT("[BUCKET] %s CreateBucketIfNotExists: name=%q", label, name)
 
 	return b, nil
 }
@@ -821,12 +968,13 @@ func (r *pBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 		err error
 	)
 
-	emitT("Creating or calling bucket %q", keyString(name))
 	if !r.Tx().IsZero() {
 		var _b *bolt.Bucket
 		_b, err = r.bk.CreateBucketIfNotExists(name)
 		emitErr(err)
-		b = &pBucket{bk: _b}
+		b = &pBucket{db: r.db, bk: _b}
+		emitT("[BUCKET] %s CreateBucketIfNotExists: name=%q",
+			llabel(r.Type()), name)
 	}
 
 	return b, err
@@ -840,9 +988,10 @@ func (r *pBucket) Bucket(name []byte) Bucket {
 	var b *pBucket = &pBucket{}
 	if !r.Tx().IsZero() {
 		if r.bk != nil {
-			b = &pBucket{bk: r.bk.Bucket(name)}
+			b = &pBucket{db: r.db, bk: r.bk.Bucket(name)}
 		}
 	}
+	emitT("[BUCKET] %s Bucket: key=%q", llabel(r.Type()), name)
 	return b
 }
 
@@ -855,6 +1004,7 @@ func (r *eBucket) Bucket(name []byte) Bucket {
 	if !r.IsZero() {
 		strName := keyString(name)
 		b, _ = r.bk[strName]
+		emitT("[BUCKET] %s Bucket: key=%q", llabel(r.Type()), name)
 	}
 	return b
 }
@@ -896,6 +1046,7 @@ func (r *pBucket) NextSequence() (uint64, error) {
 			seq, err = r.bk.NextSequence()
 		}
 	}
+	emitErr(err)
 
 	return seq, err
 }
