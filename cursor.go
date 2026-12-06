@@ -54,7 +54,10 @@ func (r *pCursor) IsZero() bool {
 First returns the first key and value byte slices.
 */
 func (r *eCursor) First() ([]byte, []byte) {
+	label := llabel(r.Type())
+
 	if r.IsZero() {
+		emitT("[CURSOR] %s First: key=nil (?) val_len=0", label)
 		return nil, nil
 	}
 
@@ -62,17 +65,23 @@ func (r *eCursor) First() ([]byte, []byte) {
 	var (
 		key  = r.keys[r.current]
 		bkey = []byte(key)
-		val  []byte
+		val  = r.bk.kv[key].([]byte)
+		sp   bool
 	)
 
-	switch key[0] {
-	case 0x0:
-		val = r.bk.kv[key].([]byte)
-	case 0x2:
-		if fn, ok := r.bk.sp[key]; ok {
-			val = fn()
+	switch len(val) {
+	case 1:
+		switch val[0] {
+		case 0x2:
+			if fn, ok := r.bk.Tx().DB().(*eDB).sp[key]; ok {
+				val = fn()
+				sp = ok
+			}
 		}
 	}
+
+	emitT("[CURSOR] %s First: key=%q (%d) val_len=%d sp=%t",
+		label, key, r.current, len(val), sp)
 
 	return bkey, val
 }
@@ -82,33 +91,48 @@ Last returns the last (final) key and value byte slices.
 */
 func (r *eCursor) Last() ([]byte, []byte) {
 	r.current = len(r.keys) - 1
+
 	var (
-		key  = r.keys[r.current]
-		bkey = []byte(key)
-		val  []byte
+		key   = r.keys[r.current]
+		bkey  = []byte(key)
+		val   []byte
+		sp    bool
+		label = llabel(r.Type())
 	)
 
-	switch key[0] {
-	case 0x0:
-		val = r.bk.kv[key].([]byte)
-	case 0x2:
-		if fn, ok := r.bk.sp[key]; ok {
-			val = fn()
+	switch len(val) {
+	case 1:
+		switch val[0] {
+		case 0x2:
+			if fn, ok := r.bk.Tx().DB().(*eDB).sp[key]; ok {
+				val = fn()
+				sp = ok
+			}
 		}
 	}
+
+	emitT("[CURSOR] %s Last: key=%q (%d) val_len=%d sp=%t",
+		label, key, r.current, len(val), sp)
 
 	return bkey, val
 }
 
 func (r *eCursor) Delete() error {
 	var err error
+	label := llabel(r.Type())
 	if !r.IsZero() {
 		k := r.keys[r.current]
-		if r.bk.sp != nil {
-			delete(r.bk.sp, k)
+		if r.bk.Tx().DB().(*eDB).sp != nil {
+			emitT("[CURSOR] %s Delete: key=%q (%d) sp=true",
+				label, k, r.current, r.current)
+			delete(r.bk.Tx().DB().(*eDB).sp, k)
 		}
+		emitT("[CURSOR] %s Delete: key=%q (%d) sp=true",
+			label, k, r.current)
+
 		delete(r.bk.kv, k)
 	}
+
 	return err
 }
 
@@ -116,81 +140,106 @@ func (r *eCursor) Delete() error {
 Seek returns the specified key and value byte slices.
 */
 func (r *eCursor) Seek(key []byte) ([]byte, []byte) {
+	label := llabel(r.Type())
+
 	k := keyString(key)
+	var K, V []byte
 	for i, _key := range r.keys {
 		if _key >= k {
 			r.current = i
-			var (
-				val []byte
-			)
-			switch key[0] {
-			case 0x0:
-				val = r.bk.kv[k].([]byte)
-			case 0x2:
-				if fn, ok := r.bk.sp[k]; ok {
-					val = fn()
+			K = key
+			V = r.bk.kv[k].([]byte)
+			var sp bool
+			switch len(V) {
+			case 1:
+				switch V[0] {
+				case 0x2:
+					if fn, ok := r.bk.Tx().DB().(*eDB).sp[k]; ok {
+						V = fn()
+						sp = ok
+					}
 				}
 			}
-
-			return key, val
+			emitT("[CURSOR] %s Seek: key=%q val_len=%d sp=%t",
+				label, K, len(V), sp)
+			break
 		}
 	}
-	return nil, nil
+	return K, V
 }
 
 /*
 Next returns the next (subsequent) key and value byte slices.
 */
 func (r *eCursor) Next() ([]byte, []byte) {
+	label := llabel(r.Type())
+
 	if r.IsZero() {
+		emitT("[CURSOR] %s Next: key=nil (?) val_len=0", label)
 		return nil, nil
 	}
 
 	r.current++
 	if r.current >= len(r.keys) {
+		emitT("[CURSOR] %s Next: key=nil (?) val_len=0", label)
 		return nil, nil
 	}
 	var (
 		key  = r.keys[r.current]
 		bkey = []byte(key)
-		val  []byte
+		val  = r.bk.kv[key].([]byte)
+		sp   bool
 	)
 
-	switch key[0] {
-	case 0x0:
-		val = r.bk.kv[key].([]byte)
-	case 0x2:
-		if fn, ok := r.bk.sp[key]; ok {
-			val = fn()
+	switch len(val) {
+	case 1:
+		switch val[0] {
+		case 0x2:
+			if fn, ok := r.bk.Tx().DB().(*eDB).sp[key]; ok {
+				val = fn()
+				sp = ok
+			}
 		}
 	}
+
+	emitT("[CURSOR] %s Next: key=%q (%d) val_len=%d sp=%t",
+		label, key, r.current, len(val), sp)
 
 	return bkey, val
 }
 
 /*
-Previous returns the previous (antecedent) key and value byte slices.
+Prev returns the previous (antecedent) key and value byte slices.
 */
 func (r *eCursor) Prev() ([]byte, []byte) {
+	label := llabel(r.Type())
+
 	r.current--
 	if r.current < 0 {
+		emitT("[CURSOR] %s Prev: key=nil (?) val_len=0", label)
 		return nil, nil
 	}
 
 	var (
 		key  = r.keys[r.current]
 		bkey = []byte(key)
-		val  []byte
+		val  = r.bk.kv[key].([]byte)
+		sp   bool
 	)
 
-	switch key[0] {
-	case 0x0:
-		val = r.bk.kv[key].([]byte)
-	case 0x2:
-		if fn, ok := r.bk.sp[key]; ok {
-			val = fn()
+	switch len(val) {
+	case 1:
+		switch val[0] {
+		case 0x2:
+			if fn, ok := r.bk.Tx().DB().(*eDB).sp[key]; ok {
+				val = fn()
+				sp = ok
+			}
 		}
 	}
+
+	emitT("[CURSOR] %s Prev: key=%q (%d) val_len=%d sp=%t",
+		label, key, r.current, len(val), sp)
 
 	return bkey, val
 }
@@ -222,13 +271,25 @@ func (r *pCursor) First() ([]byte, []byte) {
 	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
+			var (
+				sp    bool
+				label = llabel(r.Type())
+			)
+
 			k, v = r.c.First()
-			switch k[0] {
-			case 0x2:
-				if fn, ok := r.Bucket().(*pBucket).sp[keyString(k)]; ok {
-					v = fn()
+			switch len(v) {
+			case 1:
+				switch v[0] {
+				case 0x2:
+					if fn, ok := r.Bucket().Tx().DB().(*pDB).sp[keyString(k)]; ok {
+						v = fn()
+						sp = ok
+					}
 				}
 			}
+
+			emitT("[CURSOR] %s First: key=%q val_len=%d sp=%t",
+				label, k, len(v), sp)
 		}
 	}
 	return k, v
@@ -241,13 +302,25 @@ func (r *pCursor) Last() ([]byte, []byte) {
 	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
+			var (
+				sp    bool
+				label = llabel(r.Type())
+			)
+
 			k, v = r.c.Last()
-			switch k[0] {
-			case 0x2:
-				if fn, ok := r.Bucket().(*pBucket).sp[keyString(k)]; ok {
-					v = fn()
+			switch len(v) {
+			case 1:
+				switch v[0] {
+				case 0x2:
+					if fn, ok := r.Bucket().Tx().DB().(*pDB).sp[keyString(k)]; ok {
+						v = fn()
+						sp = ok
+					}
 				}
 			}
+
+			emitT("[CURSOR] %s Last: key=%q val_len=%d sp=%t",
+				label, k, len(v), sp)
 		}
 	}
 	return k, v
@@ -256,6 +329,7 @@ func (r *pCursor) Last() ([]byte, []byte) {
 func (r *pCursor) Delete() error {
 	var err error
 	if !r.IsZero() {
+		emitT("[CURSOR] %s Delete", llabel(r.Type()))
 		err = r.c.Delete()
 		emitErr(err)
 	}
@@ -269,14 +343,25 @@ func (r *pCursor) Seek(key []byte) ([]byte, []byte) {
 	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
-			switch key[0] {
-			case 0x0:
-				k, v = r.c.Seek(key)
-			case 0x2:
-				if fn, ok := r.Bucket().(*pBucket).sp[keyString(key)]; ok {
-					k, v = key, fn()
+			var (
+				label = llabel(r.Type())
+				sp    bool
+			)
+			k, v = r.c.Seek(key)
+			switch len(v) {
+			case 1:
+				switch v[0] {
+				case 0x2:
+					if fn, ok := r.Bucket().Tx().DB().(*pDB).sp[keyString(k)]; ok {
+						v = fn()
+						sp = ok
+					}
 				}
 			}
+
+			emitT("[CURSOR] %s Seek: key=%q val_len=%d sp=%t",
+				label, k, len(v), sp)
+
 		}
 	}
 	return k, v
@@ -289,32 +374,58 @@ func (r *pCursor) Next() ([]byte, []byte) {
 	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
+			var (
+				sp    bool
+				label = llabel(r.Type())
+			)
+
 			k, v = r.c.Next()
-			switch k[0] {
-			case 0x2:
-				if fn, ok := r.Bucket().(*pBucket).sp[keyString(k)]; ok {
-					v = fn()
+			switch len(v) {
+			case 1:
+				switch v[0] {
+				case 0x2:
+					if fn, ok := r.Bucket().Tx().DB().(*pDB).sp[keyString(k)]; ok {
+						v = fn()
+						sp = ok
+					}
 				}
 			}
+
+			emitT("[CURSOR] %s Next: key=%q val_len=%d sp=%t",
+				label, k, len(v), sp)
+
 		}
 	}
 	return k, v
 }
 
 /*
-Previous returns the previous (antecedent) key and value byte slices.
+Prev returns the previous (antecedent) key and value byte slices.
 */
 func (r *pCursor) Prev() ([]byte, []byte) {
 	var k, v []byte
 	if !r.IsZero() {
 		if r.c != nil {
+			var (
+				sp    bool
+				label = llabel(r.Type())
+			)
+
 			k, v = r.c.Prev()
-			switch k[0] {
-			case 0x2:
-				if fn, ok := r.Bucket().(*pBucket).sp[keyString(k)]; ok {
-					v = fn()
+			switch len(v) {
+			case 1:
+				switch v[0] {
+				case 0x2:
+					if fn, ok := r.Bucket().Tx().DB().(*pDB).sp[keyString(k)]; ok {
+						v = fn()
+						sp = ok
+					}
 				}
 			}
+
+			emitT("[CURSOR] %s Prev: key=%q val_len=%d sp=%t",
+				label, k, len(v), sp)
+
 		}
 	}
 	return k, v

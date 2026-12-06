@@ -21,11 +21,12 @@ type eTx struct {
 }
 
 func (r *eTx) DB() Database {
+	var db = &eDB{}
 	if !r.IsZero() {
-		return r.store
+		db = r.store
 	}
 
-	return &eDB{}
+	return db
 }
 
 func (r *eTx) ID() int { return r.txid }
@@ -193,14 +194,16 @@ of *[bolt.Tx].
 */
 type pTx struct {
 	tx *bolt.Tx
+	db Database
 }
 
 func (r *pTx) DB() Database {
-	if !r.IsZero() {
-		return &pDB{db: r.tx.DB()}
+	var db Database = &pDB{}
+	if !r.IsZero() && r.db != nil {
+		db = r.db
 	}
 
-	return &pDB{}
+	return db
 }
 
 func (r *pTx) ID() int { return r.tx.ID() }
@@ -218,7 +221,7 @@ func (r *pTx) ForEach(fn func(name []byte, b Bucket) error) error {
 	}
 
 	return r.tx.ForEach(func(name []byte, bk *bolt.Bucket) error {
-		err := fn(name, &pBucket{bk: bk})
+		err := fn(name, &pBucket{db: r.db, bk: bk})
 		emitErr(err)
 		return err
 	})
@@ -259,7 +262,7 @@ Bucket returns the underlying instance of [Bucket] within the receiver
 instance.
 */
 func (r *pTx) Bucket(name []byte) Bucket {
-	return &pBucket{bk: r.tx.Bucket(name)}
+	return &pBucket{db: r.db, bk: r.tx.Bucket(name)}
 }
 
 /*
@@ -269,7 +272,7 @@ an attempt to create a new [Bucket] identified by name.
 func (r *pTx) CreateBucket(name []byte) (Bucket, error) {
 	b, err := r.tx.CreateBucket(name)
 	emitErr(err)
-	return &pBucket{bk: b}, err
+	return &pBucket{db: r.db, bk: b}, err
 }
 
 /*
@@ -279,7 +282,7 @@ following an attempt to retrieve OR create a [Bucket] identified by name.
 func (r *pTx) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 	b, err := r.tx.CreateBucketIfNotExists(name)
 	emitErr(err)
-	return &pBucket{bk: b}, err
+	return &pBucket{db: r.db, bk: b}, err
 }
 
 /*
