@@ -51,12 +51,12 @@ func TestKeyCodecs(t *testing.T) {
 			Label:    "valueless key",
 		},
 		{
-			ID:	   uint64(12345),
+			ID:        uint64(12345),
 			AT:        []byte{0x2}, // literally any distinct single byte would be fine.
-			Val:	   []byte("Test"),
-			ExpectAT: true,
+			Val:       []byte("Test"),
+			ExpectAT:  true,
 			ExpectVal: true,
-			Label:    "Fake attr, real val",
+			Label:     "Fake attr, real val",
 		},
 	} {
 		var (
