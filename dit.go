@@ -32,22 +32,21 @@ type DirectoryInformationTree struct {
 	SubPol uint8                                // subordinates policy: 0:disabled 1:numSub 2:hasSub 3:both
 	Glue   map[string]*DirectoryInformationTree // glued subordinates
 	Single bool                                 // DIT is a single entry
-	dib    *DirectoryInformationBase            // pointer reference to top-level context
-	db     Database                             // actual backend database
-	dir    string                               // data directory (persistent only)
-	typ    int                                  // ephemeral[1], persistent[2]
-	lock   *flock.Flock                         // for persistent (file-based) instances only
-	root   contextProfile                       // information about the suffix
-	parent *DirectoryInformationTree            // if DIT is glued, reference its parent
+
+	dib    *DirectoryInformationBase // pointer reference to top-level context
+	db     Database                  // actual backend database
+	dir    string                    // data directory (persistent only)
+	typ    int                       // ephemeral[1], persistent[2]
+	lock   *flock.Flock              // for persistent (file-based) instances only
+	root   contextProfile            // information about the suffix
+	parent *DirectoryInformationTree // if DIT is glued, reference its parent
 }
 
 func (r *DirectoryInformationTree) Suffix() string {
 	return string(r.root.dn.Case)
 }
 
-func (r DirectoryInformationTree) DN() DistinguishedName {
-	return r.root.dn
-}
+func (r DirectoryInformationTree) DN() DistinguishedName { return r.root.dn }
 
 func (r DirectoryInformationTree) ContextOffset() uint { return r.root.dn.Boundary }
 
@@ -62,10 +61,9 @@ func (r DirectoryInformationTree) path() string     { return r.db.Path() }
 func (r *DirectoryInformationTree) IsGlue() bool    { return r.parent != nil }
 
 /*
-Db returns the underlying [Database] stored in the receiver
-instance.
+DB returns the underlying [Database] stored in the receiver instance.
 */
-func (r DirectoryInformationTree) Db() Database { return r.db }
+func (r DirectoryInformationTree) DB() Database { return r.db }
 
 /*
 CreateOrOpenGlueContext returns a new instance of *[DirectoryInformationTree] following
@@ -82,8 +80,8 @@ existing [Database] shall be made, should one be present, else it will be create
 func (r *DirectoryInformationTree) CreateOrOpenGlueContext(suffix LDAPDN) *DirectoryInformationTree {
 	entry, ok := r.dib.Config.DIB.DIT(suffix)
 	if !ok {
-		emitE("CreateOrOpenGlueContext: parent of glue suffix'",
-			string(suffix), "' not found within cn=dib,cn=config")
+		emitE("[DIT] %s CreateOrOpenGlueContext: parent of glue suffix'",
+			llabel(0), string(suffix), "' not found within cn=dib,cn=config")
 		return nil
 	}
 
@@ -91,7 +89,9 @@ func (r *DirectoryInformationTree) CreateOrOpenGlueContext(suffix LDAPDN) *Direc
 	var base Database
 	var err error
 
+	var label = llabel(entry.Type)
 	if base, err = NewDatabase(entry.Type); err == nil {
+
 		var dn DistinguishedName
 		if dn, err = newDN(suffix, true); err == nil {
 			dn.Boundary = uint(bytes.Count(suffix, []byte(`,`)))
@@ -104,10 +104,15 @@ func (r *DirectoryInformationTree) CreateOrOpenGlueContext(suffix LDAPDN) *Direc
 			}
 
 			if err = glue.open(entry); err == nil {
-				emitT("CreateOrOpenGlueContext: dit %q (%s): open %q",
-					entry.Suffix, entry.Name, glue.dir)
+				emitT("[DIT] %s CreateOrOpenGlueContext: glue_suffix=%q "+
+					"parent_suffix=%q dir=%q", label, r.root.dn.Case,
+					glue.root.dn.Case, glue.dir)
+
 				if r.Glue == nil {
 					r.Glue = make(map[string]*DirectoryInformationTree)
+					emitT("[DIT] %s CreateOrOpenGlueContext: glue_suffix=%q "+
+						"parent_suffix=%q alloc=map[string]*DirectoryInformationTree",
+						label, r.root.dn.Case, glue.root.dn.Case, glue.dir)
 				}
 				r.Glue[string(blc(entry.Suffix))] = glue
 			}
@@ -115,8 +120,9 @@ func (r *DirectoryInformationTree) CreateOrOpenGlueContext(suffix LDAPDN) *Direc
 	}
 
 	if err != nil {
-		emitE("CreateOrOpenGlueContext: failed to create or open %q (%s): %v",
-			entry.Suffix, entry.Name, err.Error())
+		emitE("[DIT] %s CreateOrOpenGlueContext: suffix=%q "+
+			"name=%q err=failed to create or open file: %v",
+			label, entry.Suffix, entry.Name, err)
 	}
 
 	return glue
@@ -133,6 +139,7 @@ var (
 	depthK  = []byte(`_depth`)  // id -> BE depth from root; root is always zero (0)
 	ali2idK = []byte(`_ali2id`) // alias id -> real id
 	id2aliK = []byte(`_id2ali`) // real/alias id SUFFIX LITERAL (not a bucket unto itself)
+	id2spK  = []byte(`_id2sp`)  // uuid -> stored procedure map entry
 	apK     = []byte(`_ap`)     // subentry id -> admin. point id
 	ocK     = []byte(`_oc`)     // id -> zero bytes (key: idBE + <oc/soc> + <oid_value>)
 	c2pK    = []byte(`_c2p`)    // child ID to parent ID
@@ -151,6 +158,7 @@ var buckets = [][]byte{
 	subentK,
 	ali2idK,
 	depthK,
+	id2spK,
 	c2pK,
 	apK,
 	ocK,
@@ -232,46 +240,57 @@ func (r *DirectoryInformationTree) open(cfg dITConfig) (err error) {
 		NoSync: cfg.NoSync,
 	}
 
-	emitT("DIT open (%s): file[%q] mode[%d] nosync[%t]",
-		cfg.Suffix, cfg.DataFile, cfg.Mode, cfg.NoSync)
+	label := llabel(r.typ)
+	emitT("[DIT] %s open: suffix=%q file=%q mode=%04o db_nosync=%t",
+		label, cfg.Suffix, cfg.DataFile, cfg.Mode, cfg.NoSync)
 
 	if r.typ == Persistent {
+		label = `[P]`
 		r.lock = flock.NewFlock(getFlockPath(datafile))
 		var locked bool
 		if locked, err = r.lock.TryLock(); err != nil {
+			emitErr(err)
 			return
 		} else if !locked {
 			err = ErrLockFailed
+			emitErr(err)
 			return
-		}
-
-		if err = r.db.Open(opts); err != nil {
+		} else if err = r.db.Open(opts); err != nil {
+			emitErr(err)
 			return
 		}
 	}
 
 	if r == nil {
 		err = ErrNilReceiver
+		emitErr(err)
 		return
 	}
 
 	err = r.db.Update(func(tx Tx) (err error) {
-		for i := 0; i < len(buckets) && err == nil; i++ {
-			emitT("DIT open (%s): possibly creating bucket %q",
-				cfg.Suffix, buckets[i])
+		L := len(buckets)
+		emitT("[DIT] %s open: init_or_open=%q buckets=%d",
+			label, cfg.Suffix, L)
+		for i := 0; i < L && err == nil; i++ {
 			_, err = tx.CreateBucketIfNotExists(buckets[i])
 		}
 		return
 	})
+
+	emitErr(err)
 	return
 }
 
 func (r *DirectoryInformationTree) Close() {
+	label := llabel(r.typ)
+
+	var err error
 	if r.typ == Persistent {
-		if err := r.db.Close(); err == nil {
-			if err = r.lock.Unlock(); err != nil {
-				emitE("DIT close (%s): %v", r.root.dn.Case, err.Error())
-			}
+		if err = r.db.Close(); err == nil {
+			err = r.lock.Unlock()
 		}
+		emitErr(err)
 	}
+	emitT("[DIT] %s Close: suffix=%s err=%t",
+		label, r.root.dn.Case, err != nil)
 }
