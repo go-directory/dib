@@ -28,6 +28,8 @@ github.com/go-directory/config v0.0.0-20261130093855-35c598d0bef9 h1:eQgo3COlJpn
 github.com/go-directory/config v0.0.0-20261130093855-35c598d0bef9/go.mod h1:WX9LNxz/+HBp4gS/yxBULGHwlV3vnaUF5yLsK9/XNdk=
 github.com/go-directory/config v0.0.0-20261206054439-6a575b841b3c h1:/xNc1jqNMrQ4yB1PiyFPj0ocqOkJkYd1adTkIVHoGW8=
 github.com/go-directory/config v0.0.0-20261206054439-6a575b841b3c/go.mod h1:LRbTMaep1mJKBHKnJBH+YL30J/pqnZZ64pdwCxGczi4=
+github.com/go-directory/config v0.0.0-20261207001121-e4f09eee822f h1:GsuOZx+wSAOc4yP41JInI/ojPwU6rNLa/IuN75w0iGU=
+github.com/go-directory/config v0.0.0-20261207001121-e4f09eee822f/go.mod h1:LRbTMaep1mJKBHKnJBH+YL30J/pqnZZ64pdwCxGczi4=
 github.com/go-directory/encoding v0.0.0-20261015063109-52bfbd1e4011 h1:A1alVnROVrZf6LdsyUctZI1kaiGN3YZU8ujBE/Nb/+0=
 github.com/go-directory/encoding v0.0.0-20261015063109-52bfbd1e4011/go.mod h1:CbGTrNCfq1900o2HjDX7796Lr+UkCRS29cgZsf1r3Yo=
 github.com/go-directory/encoding v0.0.0-20261019062442-b8834f4360e7 h1:F93H2UHCUPwkQQwyyJQ30NF8tWUSVLVlXXzPohQkqJ0=

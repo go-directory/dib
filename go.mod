@@ -4,7 +4,7 @@ go 1.27.2
 
 require (
 	github.com/go-directory/common v0.0.0-20261206040315-45fb455a1ab1
-	github.com/go-directory/config v0.0.0-20261206054439-6a575b841b3c
+	github.com/go-directory/config v0.0.0-20261207001121-e4f09eee822f
 	github.com/go-directory/syntax v0.0.0-20261206051956-d57d3590d3c3
 	github.com/gofrs/flock v0.13.0
 	golang.org/x/sys v0.49.0
