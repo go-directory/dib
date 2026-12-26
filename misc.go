@@ -7,9 +7,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"uuid"
 )
+
+type mutex = sync.Mutex
 
 var newUUID = uuid.New
 

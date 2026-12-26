@@ -63,7 +63,7 @@ type Tx interface {
 	DeleteBucket([]byte) error
 	ForEach(func([]byte, Bucket) error) error
 	DB() Database
-	ID() int
+	ID() uint64
 	Rollback() error
 	Writable() bool
 }

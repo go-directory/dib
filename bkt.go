@@ -62,6 +62,7 @@ type eBucket struct {
 	kv    map[string]any
 	bk    map[string]*eBucket
 	tx    Tx
+	lock  *mutex
 
 	// ordering support
 	keys []string
@@ -91,11 +92,7 @@ func (r *pBucket) Tx() Tx {
 			tx.tx = r.bk.Tx()
 			tx.db = r.db
 			emitT("[BUCKET] %s Tx: new", llabel(r.Type()))
-		} else {
-			emitT("PBKTX WTF")
 		}
-	} else {
-		emitT("PBKTX WTF2")
 	}
 
 	return tx
@@ -275,21 +272,21 @@ func (r *pBucket) IsZero() bool { return r == &pBucket{} }
 Cursor returns an instance of [Cursor].
 */
 func (r *eBucket) Cursor() Cursor {
-	var c *eCursor = &eCursor{}
-	if r.IsZero() {
-		return c
+	var c = &eCursor{lock: &mutex{}}
+	if !r.IsZero() {
+		// Use existing keys slice; copy for cursor isolation
+		label := llabel(r.Type())
+		kl := len(r.keys)
+		keys := make([]string, kl)
+		emitT("[BUCKET] %s Cursor: alloc=[]string, len=%d",
+			label, kl)
+		copy(keys, r.keys)
+		c.store = r.store
+		c.keys = keys
+		c.bk = r
+		emitT("[BUCKET] %s Cursor: new", label)
 	}
-	// Use existing keys slice; copy for cursor isolation
-	label := llabel(r.Type())
-	kl := len(r.keys)
-	keys := make([]string, kl)
-	emitT("[BUCKET] %s Cursor: alloc=[]string, len=%d",
-		label, kl)
-	copy(keys, r.keys)
-	c.store = r.store
-	c.keys = keys
-	c.bk = r
-	emitT("[BUCKET] %s Cursor: new", label)
+
 	return c
 }
 
@@ -297,7 +294,7 @@ func (r *eBucket) Cursor() Cursor {
 Cursor returns an instance of [Cursor].
 */
 func (r *pBucket) Cursor() Cursor {
-	var c *pCursor = &pCursor{}
+	var c = &pCursor{}
 	if r.bk != nil {
 		label := llabel(r.Type())
 		c.c = r.bk.Cursor()
@@ -347,8 +344,6 @@ func (r *eBucket) PutDynamic(key []byte, dynFunc StoredProcedure) {
 			r.insertKey(k)
 		}
 		r.Tx().DB().(*eDB).sp[keyString(key)] = dynFunc
-		emitT("[BUCKET] %s PutDynamic: After alloc: %#v",
-			label, r.Tx().DB().(*eDB).sp[keyString(key)])
 		r.kv[k] = []byte{0x2} // SP indicator
 		emitT("[BUCKET] %s PutDynamic: key=%q", label, key)
 	}
@@ -370,10 +365,8 @@ func (r *pBucket) PutDynamic(key []byte, dynFunc StoredProcedure) {
 	if len(key) > 0 {
 		label := llabel(r.Type())
 		r.Tx().DB().(*pDB).sp[keyString(key)] = dynFunc
-		emitT("[BUCKET] %s PutDynamic: After alloc: %#v",
-			label, r.Tx().DB().(*pDB).sp[keyString(key)])
 		emitErr(r.Put(key, []byte{0x2}))
-		emitT("[BUCKET] %s [SP] PutDynamic: new key=%q", label, key)
+		emitT("[BUCKET] %s [SP] PutDynamic: key=%q", label, key)
 	}
 }
 
@@ -384,9 +377,7 @@ key input value being present in the receiver instance.
 This method returns true if the underlying value associated
 with key is not nil, even if said value is zero.
 */
-func (r *pBucket) Exists(key []byte) bool {
-	return r.Get(key) != nil
-}
+func (r *pBucket) Exists(key []byte) bool { return r.Get(key) != nil }
 
 /*
 Get returns the []byte value associated with key.
@@ -422,9 +413,7 @@ key input value being present in the receiver instance.
 This method returns true if the underlying value associated
 with key is not nil, even if said value is zero.
 */
-func (r *eBucket) Exists(key []byte) bool {
-	return r.Get(key) != nil
-}
+func (r *eBucket) Exists(key []byte) bool { return r.Get(key) != nil }
 
 /*
 Get returns the []byte value associated with key.
@@ -888,7 +877,7 @@ an attempt to create a new [Bucket] identified by name.
 func (r *eBucket) CreateBucket(name []byte) (Bucket, error) {
 	if r.tx.IsZero() {
 		emitErr(ErrNilTx)
-		return &eBucket{}, ErrNilTx
+		return &eBucket{lock: &mutex{}}, ErrNilTx
 	}
 	// Convert byte slice to string
 	strName := keyString(name)
@@ -909,11 +898,12 @@ func (r *eBucket) CreateBucket(name []byte) (Bucket, error) {
 		tx:    r.tx,
 		bk:    make(map[string]*eBucket),
 		kv:    make(map[string]any),
+		lock:  &mutex{},
 	}
-	emitT("[BUCKET] %s CreateBucket: name=%q alloc=map[string]any",
-		label, name)
-	emitT("[BUCKET] %s CreateBucket: name=%q alloc=map[string]*eBucket",
-		label, name)
+	emitT("[BUCKET] %s CreateBucket: name=%q " +
+		"alloc=map[string]any",	label, name)
+	emitT("[BUCKET] %s CreateBucket: name=%q " +
+		"alloc=map[string]*eBucket", label, name)
 	emitT("[BUCKET] %s CreateBucket: name=%q", label, name)
 	return r.bk[strName], nil
 }
@@ -923,7 +913,7 @@ CreateBucketIfNotExists returns an instance of [Bucket] alongside an error
 following an attempt to retrieve OR create a [Bucket] identified by name.
 */
 func (r *eBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
-	b := &eBucket{}
+	b := &eBucket{lock: &mutex{}}
 
 	if r.tx.IsZero() {
 		emitErr(ErrNilTx)
@@ -934,8 +924,7 @@ func (r *eBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 	strName := keyString(name)
 	label := llabel(r.Type())
 
-	emitT("[BUCKET] %s Creating or calling bucket %q",
-		label, strName)
+	emitT("[BUCKET] %s Creating or calling bucket %q", label, strName)
 
 	var ok bool
 	if b, ok = r.bk[strName]; !ok {
@@ -946,11 +935,12 @@ func (r *eBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 			tx:    r.tx,
 			bk:    make(map[string]*eBucket),
 			kv:    make(map[string]any),
+			lock:  &mutex{},
 		}
-		emitT("[BUCKET] %s CreateBucketIfNotExists: name=%q alloc=map[string]any",
-			label, name)
-		emitT("[BUCKET] %s CreateBucketIfNotExists: name=%q alloc=map[string]*eBucket",
-			label, name)
+		emitT("[BUCKET] %s CreateBucketIfNotExists: " +
+			"name=%q alloc=map[string]any", label, name)
+		emitT("[BUCKET] %s CreateBucketIfNotExists: " +
+			"name=%q alloc=map[string]*eBucket", label, name)
 		b = r.bk[strName]
 	}
 	emitT("[BUCKET] %s CreateBucketIfNotExists: name=%q", label, name)
@@ -1000,7 +990,7 @@ Bucket returns an instance of [Bucket] found within the receiver instance,
 or a zero [Bucket] if not present.
 */
 func (r *eBucket) Bucket(name []byte) Bucket {
-	var b *eBucket = &eBucket{}
+	var b *eBucket = &eBucket{lock: &mutex{}}
 	if !r.IsZero() {
 		strName := keyString(name)
 		b, _ = r.bk[strName]

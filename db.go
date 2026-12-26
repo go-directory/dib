@@ -22,6 +22,7 @@ func NewDatabase(typ int) (base Database, err error) {
 		base = &eDB{
 			bk:   make(map[string]*eBucket, 0),
 			lock: &sync.RWMutex{},
+			txct: &counter{},
 			sp:   make(map[string]StoredProcedure),
 		}
 		emitT("[DIT] %s NewDatabase: "+
@@ -200,7 +201,8 @@ type eDB struct {
 	bk   map[string]*eBucket
 	sp   map[string]StoredProcedure
 	lock *sync.RWMutex
-	txid int
+	txct *counter
+	txid uint64
 }
 
 /*
@@ -287,11 +289,11 @@ func (r *eDB) Update(fn func(tx Tx) error) error {
 	}
 	r.lock.Lock()         // acquire write lock
 	defer r.lock.Unlock() // release write lock when function returns
-	r.txid += 1
+	r.txct.Increment()
 
 	emitT("[DB] %s Update: start", llabel(r.Type()))
 	mtx := &eTx{
-		txid:     r.txid,
+		txid:     r.txct.Count(),
 		store:    r,
 		bk:       r.bk,
 		writable: true}
@@ -310,11 +312,11 @@ func (r *eDB) View(fn func(tx Tx) error) error {
 
 	r.lock.RLock()         // acquire read lock
 	defer r.lock.RUnlock() // release read lock when function returns
-	r.txid += 1
+	r.txct.Increment()
 
 	emitT("[DB] %s View: start", llabel(r.Type()))
 	mtx := &eTx{
-		txid:     r.txid,
+		txid:     r.txct.Count(),
 		store:    r,
 		bk:       r.bk,
 		writable: false}
@@ -329,9 +331,9 @@ to begin a new transaction.
 */
 func (r *eDB) Begin(writable bool) (Tx, error) {
 	emitT("[DB] %s Begin: writable=%t", llabel(r.Type()), writable)
-	r.txid += 1
+	r.txct.Increment()
 	return &eTx{
-		txid:     r.txid,
+		txid:     r.txct.Count(),
 		store:    r,
 		bk:       r.bk,
 		writable: writable,

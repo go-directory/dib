@@ -210,6 +210,9 @@ func TestDIB(t *testing.T) {
 			t.Errorf("%s %s failed [dynamic]:\n\twant: %q\n\tgot:  %q",
 				label, t.Name(), n1234, sp)
 		}
+
+		// TODO: improve me
+		os.RemoveAll(string(testConfig.DIB.DITs[5].DataDir) + `/example`)
 	}
 }
 
@@ -250,7 +253,7 @@ var testConfig = &config.Config{
 
 	Limits: config.Limits{
 		DN:        []uint8(`cn=limits,cn=config`),
-		SizeLimit: 0x1f4,
+		SizeLimit: 0x1f4, // 500
 		TimeLimit: 0x00,
 	},
 

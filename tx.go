@@ -16,7 +16,7 @@ type eTx struct {
 	bk        map[string]*eBucket
 	kv        map[string]any
 	lock      *sync.RWMutex
-	txid      int
+	txid      uint64
 	committed bool
 }
 
@@ -29,7 +29,7 @@ func (r *eTx) DB() Database {
 	return db
 }
 
-func (r *eTx) ID() int { return r.txid }
+func (r *eTx) ID() uint64 { return r.txid }
 
 /*
 ForEach executes a function for each Bucket in the root.
@@ -54,11 +54,12 @@ func (r *eTx) ForEach(fn func(name []byte, b Bucket) error) error {
 Writable returns whether the Bucket is writable.
 */
 func (r *eTx) Writable() bool {
+	var w bool
 	if !r.IsZero() {
-		return r.writable
+		w = r.writable
 	}
 
-	return false
+	return w
 }
 
 /*
@@ -206,7 +207,7 @@ func (r *pTx) DB() Database {
 	return db
 }
 
-func (r *pTx) ID() int { return r.tx.ID() }
+func (r *pTx) ID() uint64 { return uint64(r.tx.ID()) }
 
 /*
 ForEach executes a function for each Bucket in the root.

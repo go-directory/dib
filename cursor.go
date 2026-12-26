@@ -13,6 +13,7 @@ type eCursor struct {
 	bk      *eBucket
 	keys    []string
 	current int
+	lock    *mutex
 }
 
 /*
@@ -121,6 +122,9 @@ func (r *eCursor) Delete() error {
 	var err error
 	label := llabel(r.Type())
 	if !r.IsZero() {
+		r.lock.Lock()
+		defer r.lock.Unlock()
+
 		k := r.keys[r.current]
 		if r.bk.Tx().DB().(*eDB).sp != nil {
 			emitT("[CURSOR] %s Delete: key=%q (%d) sp=true",
@@ -253,7 +257,7 @@ func (r *eCursor) Bucket() Bucket {
 		return r.bk
 	}
 
-	return &eBucket{}
+	return &eBucket{lock: &mutex{}}
 }
 
 /*

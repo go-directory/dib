@@ -4,6 +4,8 @@ import (
 	"github.com/go-directory/common"
 )
 
+type counter = common.Counter
+
 type commonErr = common.Error
 
 func backendError(msg ...string) (err commonErr) {
