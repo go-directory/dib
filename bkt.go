@@ -900,9 +900,9 @@ func (r *eBucket) CreateBucket(name []byte) (Bucket, error) {
 		kv:    make(map[string]any),
 		lock:  &mutex{},
 	}
-	emitT("[BUCKET] %s CreateBucket: name=%q " +
-		"alloc=map[string]any",	label, name)
-	emitT("[BUCKET] %s CreateBucket: name=%q " +
+	emitT("[BUCKET] %s CreateBucket: name=%q "+
+		"alloc=map[string]any", label, name)
+	emitT("[BUCKET] %s CreateBucket: name=%q "+
 		"alloc=map[string]*eBucket", label, name)
 	emitT("[BUCKET] %s CreateBucket: name=%q", label, name)
 	return r.bk[strName], nil
@@ -937,9 +937,9 @@ func (r *eBucket) CreateBucketIfNotExists(name []byte) (Bucket, error) {
 			kv:    make(map[string]any),
 			lock:  &mutex{},
 		}
-		emitT("[BUCKET] %s CreateBucketIfNotExists: " +
+		emitT("[BUCKET] %s CreateBucketIfNotExists: "+
 			"name=%q alloc=map[string]any", label, name)
-		emitT("[BUCKET] %s CreateBucketIfNotExists: " +
+		emitT("[BUCKET] %s CreateBucketIfNotExists: "+
 			"name=%q alloc=map[string]*eBucket", label, name)
 		b = r.bk[strName]
 	}

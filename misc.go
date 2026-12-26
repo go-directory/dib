@@ -82,8 +82,8 @@ var (
 	bTrimR = bytes.TrimRight
 )
 
-var  (
-	mkdir = os.Mkdir
+var (
+	mkdir  = os.Mkdir
 	getEnv = os.Getenv
 )
 
